@@ -44,7 +44,7 @@ const ROLE_CAPS = array(
         'editorials.manage', 'editorials.appoint', 'editorials.review', 'hiring.view', 'hiring.decide',
         'cards.view', 'cards.issue', 'cards.revoke', 'cards.extend', 'cards.template',
         'school.manage', 'school.teach', 'school.review', 'school.enroll',
-        'docs.manage', 'docs.publish', 'consents.review',
+        'docs.view', 'docs.manage', 'docs.publish', 'consents.review',
         'points.award', 'points.rule',
         'support.answer', 'recovery.issue',
         'mail.manage', 'mail.use', 'site.manage', 'server.diag', 'audit.view',
@@ -54,7 +54,7 @@ const ROLE_CAPS = array(
         'posts.review', 'posts.remove', 'portfolio.review', 'editorials.manage', 'editorials.appoint', 'editorials.review', 'hiring.view', 'hiring.decide',
         'cards.view', 'cards.issue', 'cards.revoke', 'cards.extend', 'cards.template',
         'school.manage', 'school.teach', 'school.review', 'school.enroll',
-        'docs.manage', 'consents.review', 'points.award', 'support.answer', 'recovery.issue',
+        'docs.view', 'docs.manage', 'consents.review', 'points.award', 'support.answer', 'recovery.issue',
         'mail.manage', 'mail.use', 'site.manage', 'server.diag', 'audit.view',
     ),
     'Администрация' => array(
@@ -62,7 +62,7 @@ const ROLE_CAPS = array(
         'posts.review', 'posts.remove', 'portfolio.review', 'editorials.manage', 'editorials.appoint', 'editorials.review', 'hiring.view', 'hiring.decide',
         'cards.view', 'cards.issue', 'cards.revoke', 'cards.extend', 'cards.template',
         'school.manage', 'school.teach', 'school.review', 'school.enroll',
-        'docs.manage', 'consents.review', 'points.award', 'support.answer', 'recovery.issue',
+        'docs.view', 'docs.manage', 'consents.review', 'points.award', 'support.answer', 'recovery.issue',
         'mail.manage', 'mail.use', 'site.manage', 'server.diag', 'audit.view',
     ),
     /* Администратор ведёт людей и карты, но не трогает почту, сайт,
@@ -76,7 +76,7 @@ const ROLE_CAPS = array(
         'people.view', 'posts.review', 'posts.remove', 'portfolio.review', 'mail.use', 'support.answer',
         'editorials.manage', 'editorials.appoint', 'editorials.review', 'hiring.view', 'hiring.decide',
         'cards.view', 'cards.issue', 'cards.revoke', 'cards.template',
-        'school.manage', 'school.review', 'docs.manage', 'consents.review', 'points.award', 'audit.view',
+        'school.manage', 'school.review', 'docs.view', 'docs.manage', 'consents.review', 'points.award', 'audit.view',
     ),
     'Редакционный администратор региона' => array(
         'people.view', 'posts.review', 'portfolio.review', 'cards.view', 'cards.issue', 'cards.extend',
@@ -92,7 +92,7 @@ const ROLE_CAPS = array(
         'posts.review', 'posts.remove', 'portfolio.review', 'editorials.manage', 'editorials.appoint', 'editorials.review', 'hiring.view', 'hiring.decide',
         'cards.view', 'cards.issue', 'cards.revoke', 'cards.extend', 'cards.template',
         'school.manage', 'school.teach', 'school.review', 'school.enroll',
-        'docs.manage', 'points.award', 'support.answer', 'audit.view',
+        'docs.view', 'docs.manage', 'points.award', 'support.answer', 'audit.view',
     ),
     /* Технический администратор отвечает за сервер и почту, но не за людей:
        так он не может выдать себе роль или снять редактора. */

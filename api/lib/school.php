@@ -212,6 +212,21 @@ function read_school_subs($dir) {
     return is_array($v) ? $v : array();
 }
 
+/* mbstring может отсутствовать в минимальных PHP-сборках; сохраняем
+   корректное сравнение кириллических названий и без расширения. */
+function school_name_key($value) {
+    $value = (string) $value;
+    if (function_exists('mb_strtolower')) return mb_strtolower($value, 'UTF-8');
+    return strtolower(strtr($value, array(
+        'А' => 'а', 'Б' => 'б', 'В' => 'в', 'Г' => 'г', 'Д' => 'д', 'Е' => 'е',
+        'Ё' => 'ё', 'Ж' => 'ж', 'З' => 'з', 'И' => 'и', 'Й' => 'й', 'К' => 'к',
+        'Л' => 'л', 'М' => 'м', 'Н' => 'н', 'О' => 'о', 'П' => 'п', 'Р' => 'р',
+        'С' => 'с', 'Т' => 'т', 'У' => 'у', 'Ф' => 'ф', 'Х' => 'х', 'Ц' => 'ц',
+        'Ч' => 'ч', 'Ш' => 'ш', 'Щ' => 'щ', 'Ъ' => 'ъ', 'Ы' => 'ы', 'Ь' => 'ь',
+        'Э' => 'э', 'Ю' => 'ю', 'Я' => 'я',
+    )));
+}
+
 /* понедельник недели, в которую попала дата (ключ недельного графика) */
 function school_week_start($iso) {
     if (!is_string($iso) || $iso === '') return '';
@@ -251,19 +266,25 @@ function read_school_quizzes($dir) {
     return is_array($v) ? $v : array();
 }
 
-function school_quiz_public($q) {
+function school_quiz_public($q, $withAnswers = false) {
     $questions = array();
-    foreach ((isset($q['questions']) && is_array($q['questions'])) ? $q['questions'] : array() as $qs) {
+    foreach ((isset($q['questions']) && is_array($q['questions'])) ? $q['questions'] : array() as $qi => $qs) {
         $options = array();
         foreach ((isset($qs['options']) && is_array($qs['options'])) ? $qs['options'] : array() as $oi => $opt) {
-            $options[] = array('text' => (string) (isset($opt['text']) ? $opt['text'] : ''), 'correct' => !empty($opt['correct']));
+            $option = array('text' => (string) (isset($opt['text']) ? $opt['text'] : ''));
+            /* Правильные ответы нельзя отдавать ученику до сдачи теста. */
+            if ($withAnswers) $option['correct'] = !empty($opt['correct']);
+            $options[] = $option;
         }
-        $questions[] = array(
-            'id' => (string) (isset($qs['id']) ? $qs['id'] : ('q' . $oi)),
+        $question = array(
+            'id' => (string) (isset($qs['id']) ? $qs['id'] : ('q' . $qi)),
             'text' => (string) (isset($qs['text']) ? $qs['text'] : ''),
-            'explanation' => (string) (isset($qs['explanation']) ? $qs['explanation'] : ''),
             'options' => $options,
         );
+        if ($withAnswers) {
+            $question['explanation'] = (string) (isset($qs['explanation']) ? $qs['explanation'] : '');
+        }
+        $questions[] = $question;
     }
     return array(
         'id' => isset($q['id']) ? $q['id'] : '',
@@ -419,6 +440,112 @@ function school_user_cohort($dir, $userId) {
     return null;
 }
 
+function school_cohort_by_id($dir, $cohortId) {
+    foreach (read_school_cohorts($dir) as $cohort) {
+        if ((string) (isset($cohort['id']) ? $cohort['id'] : '') === (string) $cohortId) return $cohort;
+    }
+    return null;
+}
+
+/* Учебные данные доступны редакции школы или ученику своего зачисленного набора. */
+function school_require_cohort_access($dir, $me, $cohortId) {
+    $cohort = school_cohort_by_id($dir, $cohortId);
+    if (!$cohort) fail('Набор не найден.', 404);
+    if (can($me, 'school.manage') || can($me, 'school.teach') || can($me, 'school.review')) return $cohort;
+    $mine = school_user_cohort($dir, isset($me['id']) ? $me['id'] : '');
+    if (!$mine || (string) $mine['id'] !== (string) $cohortId) {
+        fail('Этот курс доступен только зачисленным в набор ученикам.', 403);
+    }
+    return $cohort;
+}
+
+function school_progress_file($dir) { return $dir . '/school-progress.json'; }
+function read_school_progress($dir) {
+    $rows = read_json(school_progress_file($dir), array());
+    return is_array($rows) ? $rows : array();
+}
+function school_completed_modules($dir, $userId, $cohortId) {
+    $out = array();
+    foreach (read_school_progress($dir) as $row) {
+        if ((string) (isset($row['userId']) ? $row['userId'] : '') !== (string) $userId) continue;
+        if ((string) (isset($row['cohortId']) ? $row['cohortId'] : '') !== (string) $cohortId) continue;
+        if (!empty($row['moduleId'])) $out[(string) $row['moduleId']] = true;
+    }
+    return array_keys($out);
+}
+
+function school_events_file($dir) { return $dir . '/school-events.json'; }
+function read_school_events($dir) {
+    $rows = read_json(school_events_file($dir), array());
+    return is_array($rows) ? $rows : array();
+}
+function school_event_public($event) {
+    return array(
+        'id' => isset($event['id']) ? (string) $event['id'] : '',
+        'cohortId' => isset($event['cohortId']) ? (string) $event['cohortId'] : '',
+        'type' => isset($event['type']) ? (string) $event['type'] : 'meeting',
+        'title' => isset($event['title']) ? (string) $event['title'] : '',
+        'description' => isset($event['description']) ? (string) $event['description'] : '',
+        'startsAt' => isset($event['startsAt']) ? (string) $event['startsAt'] : '',
+        'endsAt' => isset($event['endsAt']) ? (string) $event['endsAt'] : '',
+        'link' => isset($event['link']) ? (string) $event['link'] : '',
+        'source' => isset($event['source']) ? (string) $event['source'] : 'editor',
+        'createdAt' => isset($event['createdAt']) ? (string) $event['createdAt'] : '',
+    );
+}
+
+function school_valid_date($value) {
+    if (!is_string($value) || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $value)) return false;
+    $dt = DateTime::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
+    $errors = DateTime::getLastErrors();
+    return $dt && $dt->format('Y-m-d') === $value
+        && (!$errors || (empty($errors['warning_count']) && empty($errors['error_count'])));
+}
+
+function school_calendar_datetime($value, $label) {
+    if (!is_string($value) || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$/', $value)) {
+        fail($label . ' укажите в формате даты и времени.');
+    }
+    $dt = DateTime::createFromFormat('!Y-m-d\\TH:i', $value, new DateTimeZone('UTC'));
+    $errors = DateTime::getLastErrors();
+    if (!$dt || $dt->format('Y-m-d\\TH:i') !== $value
+        || ($errors && (!empty($errors['warning_count']) || !empty($errors['error_count'])))) {
+        fail($label . ' содержит неправильную дату или время.');
+    }
+    return $value;
+}
+
+function school_calendar_events($dir, $cohortId) {
+    $out = array();
+    foreach (read_school_events($dir) as $event) {
+        if ((string) (isset($event['cohortId']) ? $event['cohortId'] : '') !== (string) $cohortId) continue;
+        $out[] = school_event_public($event);
+    }
+    foreach (read_school_assignments($dir) as $assignment) {
+        if ((string) (isset($assignment['cohortId']) ? $assignment['cohortId'] : '') !== (string) $cohortId) continue;
+        $due = isset($assignment['dueAt']) ? (string) $assignment['dueAt'] : '';
+        if (!school_valid_date($due)) continue;
+        $out[] = array(
+            'id' => 'deadline_' . (string) $assignment['id'],
+            'cohortId' => (string) $cohortId,
+            'type' => 'deadline',
+            'title' => 'Дедлайн: ' . (string) $assignment['title'],
+            'description' => isset($assignment['brief']) ? (string) $assignment['brief'] : '',
+            'startsAt' => $due . 'T23:59',
+            'endsAt' => '',
+            'link' => '',
+            'source' => 'assignment',
+            'assignmentId' => (string) $assignment['id'],
+            'createdAt' => isset($assignment['createdAt']) ? (string) $assignment['createdAt'] : '',
+        );
+    }
+    usort($out, function ($a, $b) {
+        $order = strcmp((string) $a['startsAt'], (string) $b['startsAt']);
+        return $order !== 0 ? $order : strcmp((string) $a['title'], (string) $b['title']);
+    });
+    return $out;
+}
+
 function school_sub_public($s) {
     return array(
         'id' => $s['id'],
@@ -443,11 +570,12 @@ function school_sub_public($s) {
 function school_platform_routes($act, $dir) {
     $handled = array(
         'school-cohort-create', 'school-cohort-set', 'school-cohorts',
-        'school-assignment-add', 'school-assignments',
+        'school-assignment-add', 'school-assignment-set', 'school-assignment-delete', 'school-assignments',
         'school-sub-send', 'school-sub-queue', 'school-sub-review', 'school-my-course',
         'school-enroll',
-        'school-module-add', 'school-module-set', 'school-module-delete',
+        'school-module-add', 'school-module-set', 'school-module-delete', 'school-module-complete',
         'school-modules', 'school-cohort-csv',
+        'school-calendar', 'school-event-add', 'school-event-set', 'school-event-delete',
         'school-quiz-add', 'school-quiz-delete', 'school-quizzes',
         'school-quiz-submit', 'school-quiz-results', 'school-diary',
         'school-sub-remind',
@@ -459,6 +587,122 @@ function school_platform_routes($act, $dir) {
     $me = user_by_token($dir, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
 
+    /* ---- календарь курса: ручные события и автоматические дедлайны ---- */
+    if ($act === 'school-calendar') {
+        $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
+        school_require_cohort_access($dir, $me, $cohortId);
+        $from = isset($in['from']) ? trim((string) $in['from']) : '';
+        $to = isset($in['to']) ? trim((string) $in['to']) : '';
+        if ($from !== '' && !school_valid_date($from)) fail('Начало периода календаря указано неверно.');
+        if ($to !== '' && !school_valid_date($to)) fail('Конец периода календаря указан неверно.');
+        if ($from !== '' && $to !== '' && $from > $to) fail('Начало периода позже его конца.');
+        $events = array();
+        foreach (school_calendar_events($dir, $cohortId) as $event) {
+            $day = substr((string) $event['startsAt'], 0, 10);
+            if ($from !== '' && $day < $from) continue;
+            if ($to !== '' && $day > $to) continue;
+            $events[] = $event;
+        }
+        respond(array('ok' => true, 'cohortId' => $cohortId, 'events' => array_slice($events, 0, 500)));
+    }
+
+    if ($act === 'school-event-add') {
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('События календаря добавляет преподаватель или редакция школы.', 403);
+        $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
+        if (!school_cohort_by_id($dir, $cohortId)) fail('Набор не найден.', 404);
+        $title = text((string) (isset($in['title']) ? $in['title'] : ''), 120);
+        $description = text((string) (isset($in['description']) ? $in['description'] : ''), 1500);
+        $type = text((string) (isset($in['type']) ? $in['type'] : 'meeting'), 24);
+        $allowedTypes = array('lesson', 'meeting', 'office_hours', 'announcement');
+        if (slen($title) < 4) fail('Название события слишком короткое.');
+        if (!in_array($type, $allowedTypes, true)) fail('Выберите тип события из списка.');
+        $startsAt = school_calendar_datetime((string) (isset($in['startsAt']) ? $in['startsAt'] : ''), 'Время начала');
+        $endsAt = trim((string) (isset($in['endsAt']) ? $in['endsAt'] : ''));
+        if ($endsAt !== '') {
+            $endsAt = school_calendar_datetime($endsAt, 'Время окончания');
+            if ($endsAt < $startsAt) fail('Окончание события не может быть раньше начала.');
+        }
+        $link = text((string) (isset($in['link']) ? $in['link'] : ''), 500);
+        if ($link !== '' && (!filter_var($link, FILTER_VALIDATE_URL)
+            || strtolower((string) parse_url($link, PHP_URL_SCHEME)) !== 'https')) {
+            fail('Ссылка на встречу должна начинаться с https://.');
+        }
+        $row = array(
+            'id' => 'sce_' . bin2hex(random_bytes(5)),
+            'cohortId' => $cohortId,
+            'type' => $type,
+            'title' => $title,
+            'description' => $description,
+            'startsAt' => $startsAt,
+            'endsAt' => $endsAt,
+            'link' => $link,
+            'source' => 'editor',
+            'createdAt' => date('c'),
+            'createdBy' => isset($me['name']) ? (string) $me['name'] : (string) $me['email'],
+        );
+        $events = read_school_events($dir);
+        $events[] = $row;
+        if (!write_json(school_events_file($dir), $events)) fail('Не удалось сохранить событие.', 500);
+        audit_log($dir, $me['email'], 'медиашкола', 'событие календаря добавлено: ' . $title);
+        respond(array('ok' => true, 'event' => school_event_public($row)));
+    }
+
+    if ($act === 'school-event-set') {
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('События календаря меняет преподаватель или редакция школы.', 403);
+        $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
+        $events = read_school_events($dir);
+        foreach ($events as $i => $event) {
+            if ((string) (isset($event['id']) ? $event['id'] : '') !== (string) $id) continue;
+            if (isset($in['title'])) {
+                $title = text((string) $in['title'], 120);
+                if (slen($title) < 4) fail('Название события слишком короткое.');
+                $events[$i]['title'] = $title;
+            }
+            if (isset($in['description'])) $events[$i]['description'] = text((string) $in['description'], 1500);
+            if (isset($in['type'])) {
+                $type = text((string) $in['type'], 24);
+                if (!in_array($type, array('lesson', 'meeting', 'office_hours', 'announcement'), true)) fail('Выберите тип события из списка.');
+                $events[$i]['type'] = $type;
+            }
+            if (isset($in['startsAt'])) $events[$i]['startsAt'] = school_calendar_datetime((string) $in['startsAt'], 'Время начала');
+            if (isset($in['endsAt'])) {
+                $endsAt = trim((string) $in['endsAt']);
+                $events[$i]['endsAt'] = $endsAt === '' ? '' : school_calendar_datetime($endsAt, 'Время окончания');
+            }
+            if (isset($in['link'])) {
+                $link = text((string) $in['link'], 500);
+                if ($link !== '' && (!filter_var($link, FILTER_VALIDATE_URL)
+                    || strtolower((string) parse_url($link, PHP_URL_SCHEME)) !== 'https')) {
+                    fail('Ссылка на встречу должна начинаться с https://.');
+                }
+                $events[$i]['link'] = $link;
+            }
+            if (!empty($events[$i]['endsAt']) && $events[$i]['endsAt'] < $events[$i]['startsAt']) {
+                fail('Окончание события не может быть раньше начала.');
+            }
+            if (!write_json(school_events_file($dir), $events)) fail('Не удалось сохранить событие.', 500);
+            audit_log($dir, $me['email'], 'медиашкола', 'событие календаря изменено: ' . $events[$i]['title']);
+            respond(array('ok' => true, 'event' => school_event_public($events[$i])));
+        }
+        fail('Событие не найдено.', 404);
+    }
+
+    if ($act === 'school-event-delete') {
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('События календаря удаляет преподаватель или редакция школы.', 403);
+        $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
+        $events = read_school_events($dir);
+        $left = array();
+        $removed = null;
+        foreach ($events as $event) {
+            if ((string) (isset($event['id']) ? $event['id'] : '') === (string) $id) { $removed = $event; continue; }
+            $left[] = $event;
+        }
+        if (!$removed) fail('Событие не найдено.', 404);
+        if (!write_json(school_events_file($dir), $left)) fail('Не удалось удалить событие.', 500);
+        audit_log($dir, $me['email'], 'медиашкола', 'событие календаря удалено: ' . (isset($removed['title']) ? $removed['title'] : ''));
+        respond(array('ok' => true));
+    }
+
     /* ---- наборы ---- */
     if ($act === 'school-cohort-create') {
         if (!can($me, 'school.manage')) fail('Наборы создаёт редакция школы.', 403);
@@ -466,7 +710,9 @@ function school_platform_routes($act, $dir) {
         if (slen($name) < 3) fail('Дайте набору название — хотя бы 3 символа.');
         $list = read_school_cohorts($dir);
         foreach ($list as $c) {
-            if (mb_strtolower($c['name']) === mb_strtolower($name)) fail('Набор с таким названием уже есть.', 409);
+            if (school_name_key(isset($c['name']) ? $c['name'] : '') === school_name_key($name)) {
+                fail('Набор с таким названием уже есть.', 409);
+            }
         }
         $n = count($list) + 1;
         $cohort = array(
@@ -505,18 +751,20 @@ function school_platform_routes($act, $dir) {
         $out = array();
         foreach (read_school_cohorts($dir) as $c) $out[] = school_cohort_public($c, $dir);
         respond(array('ok' => true, 'cohorts' => $out,
-            'applications' => school_public_list($dir), 'directions' => school_directions()));
+            'applications' => can($me, 'hiring.view') ? school_public_list($dir) : array(),
+            'directions' => school_directions()));
     }
 
     /* ---- задания ---- */
     if ($act === 'school-assignment-add') {
-        if (!can($me, 'school.manage')) fail('Задания добавляет редакция школы.', 403);
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Задания добавляет преподаватель или редакция школы.', 403);
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
         $title = text((string) (isset($in['title']) ? $in['title'] : ''), 120);
         $brief = text((string) (isset($in['brief']) ? $in['brief'] : ''), 4000);
         $dueAt = text((string) (isset($in['dueAt']) ? $in['dueAt'] : ''), 40);
         $order = (int) (isset($in['order']) ? $in['order'] : 0);
         if (slen($title) < 4) fail('Название задания слишком короткое.');
+        if ($dueAt !== '' && !school_valid_date($dueAt)) fail('Дедлайн укажите как календарную дату: ГГГГ-ММ-ДД.');
         if (slen($brief) < 20) fail('Опишите задание — хотя бы 20 символов.');
         $found = false;
         foreach (read_school_cohorts($dir) as $c) {
@@ -559,12 +807,67 @@ function school_platform_routes($act, $dir) {
         respond(array('ok' => true, 'assignment' => $row, 'notified' => count(school_cohort_students($dir, $cohortId))));
     }
 
-    if ($act === 'school-assignments') {
-        if (!can($me, 'school.manage') && !can($me, 'school.teach') && !can($me, 'school.review')
-            && !can($me, 'school.enroll')) {
-            fail('Задания доступны редакции и ученикам школы.', 403);
+    if ($act === 'school-assignment-set') {
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Задания меняет преподаватель или редакция школы.', 403);
+        $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
+        $list = read_school_assignments($dir);
+        foreach ($list as $i => $assignment) {
+            if ((string) (isset($assignment['id']) ? $assignment['id'] : '') !== (string) $id) continue;
+            $title = isset($in['title']) ? text((string) $in['title'], 120) : (string) $assignment['title'];
+            $brief = isset($in['brief']) ? text((string) $in['brief'], 4000) : (string) $assignment['brief'];
+            $dueAt = array_key_exists('dueAt', $in)
+                ? text((string) $in['dueAt'], 40)
+                : (string) (isset($assignment['dueAt']) ? $assignment['dueAt'] : '');
+            if (slen($title) < 4) fail('Название задания слишком короткое.');
+            if (slen($brief) < 20) fail('Опишите задание — хотя бы 20 символов.');
+            if ($dueAt !== '' && !school_valid_date($dueAt)) fail('Дедлайн укажите как календарную дату: ГГГГ-ММ-ДД.');
+            $list[$i]['title'] = $title;
+            $list[$i]['brief'] = $brief;
+            $list[$i]['dueAt'] = $dueAt;
+            if (!write_json(school_assignments_file($dir), $list)) fail('Не удалось сохранить задание.', 500);
+            audit_log($dir, $me['email'], 'медиашкола', 'задание изменено: ' . $title);
+            respond(array('ok' => true, 'assignment' => $list[$i]));
         }
+        fail('Задание не найдено.', 404);
+    }
+
+    if ($act === 'school-assignment-delete') {
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Задания удаляет преподаватель или редакция школы.', 403);
+        $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
+        $list = read_school_assignments($dir);
+        $target = null;
+        $left = array();
+        foreach ($list as $assignment) {
+            if ((string) (isset($assignment['id']) ? $assignment['id'] : '') === (string) $id) {
+                $target = $assignment;
+                continue;
+            }
+            $left[] = $assignment;
+        }
+        if (!$target) fail('Задание не найдено.', 404);
+        foreach (read_school_subs($dir) as $submission) {
+            if ((string) (isset($submission['assignmentId']) ? $submission['assignmentId'] : '') === (string) $id) {
+                fail('Нельзя удалить задание: по нему уже есть работы. Измените задание, сохранив историю.', 409);
+            }
+        }
+        foreach (read_school_modules($dir) as $module) {
+            if ((string) (isset($module['assignmentId']) ? $module['assignmentId'] : '') === (string) $id) {
+                fail('Сначала отвяжите или удалите уроки, связанные с заданием.', 409);
+            }
+        }
+        foreach (read_school_quizzes($dir) as $quiz) {
+            if ((string) (isset($quiz['assignmentId']) ? $quiz['assignmentId'] : '') === (string) $id) {
+                fail('Сначала удалите тесты, связанные с заданием.', 409);
+            }
+        }
+        if (!write_json(school_assignments_file($dir), $left)) fail('Не удалось удалить задание.', 500);
+        audit_log($dir, $me['email'], 'медиашкола', 'задание удалено: ' . (isset($target['title']) ? $target['title'] : ''));
+        respond(array('ok' => true, 'id' => $id));
+    }
+
+    if ($act === 'school-assignments') {
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
+        school_require_cohort_access($dir, $me, $cohortId);
         $list = array_values(array_filter(read_school_assignments($dir), function ($a) use ($cohortId) {
             return (string) $a['cohortId'] === (string) $cohortId;
         }));
@@ -574,7 +877,7 @@ function school_platform_routes($act, $dir) {
 
     /* ---- учебные модули набора ---- */
     if ($act === 'school-module-add') {
-        if (!can($me, 'school.manage')) fail('Модули добавляет редакция школы.', 403);
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Модули добавляет преподаватель или редакция школы.', 403);
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
         $assignmentId = text((string) (isset($in['assignmentId']) ? $in['assignmentId'] : ''), 40);
         $title = text((string) (isset($in['title']) ? $in['title'] : ''), 120);
@@ -615,7 +918,7 @@ function school_platform_routes($act, $dir) {
     }
 
     if ($act === 'school-module-set') {
-        if (!can($me, 'school.manage')) fail('Модули правит редакция школы.', 403);
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Модули правит преподаватель или редакция школы.', 403);
         $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
         $list = read_school_modules($dir);
         foreach ($list as $i => $m) {
@@ -650,7 +953,7 @@ function school_platform_routes($act, $dir) {
     }
 
     if ($act === 'school-module-delete') {
-        if (!can($me, 'school.manage')) fail('Модули удаляет редакция школы.', 403);
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Модули удаляет преподаватель или редакция школы.', 403);
         $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
         $list = read_school_modules($dir);
         $left = array();
@@ -666,11 +969,8 @@ function school_platform_routes($act, $dir) {
     }
 
     if ($act === 'school-modules') {
-        if (!can($me, 'school.manage') && !can($me, 'school.teach') && !can($me, 'school.review')
-            && !can($me, 'school.enroll')) {
-            fail('Модули доступны редакции и ученикам школы.', 403);
-        }
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
+        school_require_cohort_access($dir, $me, $cohortId);
         $list = array_values(array_filter(read_school_modules($dir), function ($m) use ($cohortId) {
             return (string) (isset($m['cohortId']) ? $m['cohortId'] : '') === (string) $cohortId;
         }));
@@ -680,9 +980,50 @@ function school_platform_routes($act, $dir) {
         respond(array('ok' => true, 'modules' => $out));
     }
 
+    if ($act === 'school-module-complete') {
+        $cohort = school_user_cohort($dir, $me['id']);
+        if (!$cohort) fail('Отметить урок могут только зачисленные ученики.', 403);
+        $moduleId = text((string) (isset($in['moduleId']) ? $in['moduleId'] : ''), 40);
+        $module = null;
+        foreach (read_school_modules($dir) as $candidate) {
+            if ((string) (isset($candidate['id']) ? $candidate['id'] : '') === (string) $moduleId
+                && (string) (isset($candidate['cohortId']) ? $candidate['cohortId'] : '') === (string) $cohort['id']) {
+                $module = $candidate;
+                break;
+            }
+        }
+        if (!$module) fail('Урок не найден в вашем наборе.', 404);
+        $progress = read_school_progress($dir);
+        foreach ($progress as $row) {
+            if ((string) (isset($row['userId']) ? $row['userId'] : '') === (string) $me['id']
+                && (string) (isset($row['cohortId']) ? $row['cohortId'] : '') === (string) $cohort['id']
+                && (string) (isset($row['moduleId']) ? $row['moduleId'] : '') === (string) $moduleId) {
+                respond(array('ok' => true, 'completed' => true, 'awarded' => 0,
+                    'completedAt' => isset($row['completedAt']) ? $row['completedAt'] : ''));
+            }
+        }
+        $completedAt = date('c');
+        $progress[] = array(
+            'userId' => (string) $me['id'],
+            'cohortId' => (string) $cohort['id'],
+            'moduleId' => (string) $moduleId,
+            'completedAt' => $completedAt,
+        );
+        if (!write_json(school_progress_file($dir), $progress)) fail('Не удалось сохранить прогресс урока.', 500);
+        $awarded = 0;
+        if (function_exists('points_award_rule')) {
+            $pointResult = points_award_rule($dir, $me['id'], 'school.lesson', 'Медиашкола',
+                'Пройден урок «' . (isset($module['title']) ? $module['title'] : '') . '»',
+                'school-module:' . $moduleId . ':' . $me['id']);
+            if (!empty($pointResult['ok']) && empty($pointResult['skipped'])) $awarded = (int) $pointResult['entry']['delta'];
+        }
+        audit_log($dir, $me['email'], 'медиашкола', 'урок пройден: ' . (isset($module['title']) ? $module['title'] : ''));
+        respond(array('ok' => true, 'completed' => true, 'awarded' => $awarded, 'completedAt' => $completedAt));
+    }
+
     /* ---- тесты с автопроверкой (этап 3) ---- */
     if ($act === 'school-quiz-add') {
-        if (!can($me, 'school.manage')) fail('Тесты добавляет редакция школы.', 403);
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Тесты добавляет преподаватель или редакция школы.', 403);
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
         $assignmentId = text((string) (isset($in['assignmentId']) ? $in['assignmentId'] : ''), 40);
         $title = text((string) (isset($in['title']) ? $in['title'] : ''), 120);
@@ -741,11 +1082,11 @@ function school_platform_routes($act, $dir) {
         $list[] = $row;
         if (!write_json(school_quizzes_file($dir), $list)) fail('Не удалось сохранить тест.', 500);
         audit_log($dir, $me['email'], 'медиашкола', 'тест «' . $title . '» добавлен');
-        respond(array('ok' => true, 'quiz' => school_quiz_public($row)));
+        respond(array('ok' => true, 'quiz' => school_quiz_public($row, true)));
     }
 
     if ($act === 'school-quiz-delete') {
-        if (!can($me, 'school.manage')) fail('Тесты удаляет редакция школы.', 403);
+        if (!can($me, 'school.manage') && !can($me, 'school.teach')) fail('Тесты удаляет преподаватель или редакция школы.', 403);
         $id = text((string) (isset($in['id']) ? $in['id'] : ''), 40);
         $list = read_school_quizzes($dir);
         $left = array();
@@ -761,15 +1102,13 @@ function school_platform_routes($act, $dir) {
     }
 
     if ($act === 'school-quizzes') {
-        if (!can($me, 'school.manage') && !can($me, 'school.teach') && !can($me, 'school.review')
-            && !can($me, 'school.enroll')) {
-            fail('Тесты доступны редакции и ученикам школы.', 403);
-        }
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
+        school_require_cohort_access($dir, $me, $cohortId);
         $out = array();
         foreach (read_school_quizzes($dir) as $q) {
             if ((string) (isset($q['cohortId']) ? $q['cohortId'] : '') !== (string) $cohortId) continue;
-            $out[] = school_quiz_public($q);
+            $out[] = school_quiz_public($q,
+                can($me, 'school.manage') || can($me, 'school.teach') || can($me, 'school.review'));
         }
         respond(array('ok' => true, 'quizzes' => $out));
     }
@@ -1034,9 +1373,24 @@ function school_platform_routes($act, $dir) {
         $app = school_by_user($dir, $userId);
         $direction = $app && isset($app['direction']) ? (string) $app['direction'] : '';
         $points = function_exists('points_balance') ? points_balance($dir, $userId) : 0;
-        $bytes = school_graduation_pdf_bytes($student, isset($cohort['name']) ? $cohort['name'] : '',
-            $direction, $passedCount, $totalCount, $points,
-            array('name' => isset($me['name']) ? $me['name'] : 'Редакция'));
+        $docNo = function_exists('dv_doc_number') ? dv_doc_number('MED') : 'СК-МЕД-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
+        $verifyCode = function_exists('dv_code') ? dv_code(10) : strtoupper(bin2hex(random_bytes(5)));
+        try {
+            if (function_exists('dv_require_org_signatures')) dv_require_org_signatures();
+            $bytes = school_graduation_pdf_bytes($student, isset($cohort['name']) ? $cohort['name'] : '',
+                $direction, $passedCount, $totalCount, $points,
+                array('name' => isset($me['name']) ? $me['name'] : 'Редакция'), $docNo, $verifyCode);
+        } catch (Exception $e) {
+            if (strpos($e->getMessage(), 'DV_SIGNATURES_MISSING') === 0) fail('Справка не создана: в закрытом хранилище не настроены обе подлинные подписи руководителей.', 503);
+            fail('Не удалось собрать выпускную справку. Обратитесь в поддержку.', 500);
+        }
+        $requestId = text(isset($in['requestId']) ? $in['requestId'] : '', 60);
+        $stored = function_exists('dv_pdf_storage_record') ? dv_pdf_storage_record($dir, $userId, 'school_graduation',
+            'Справка об окончании медиашколы', 'spravka-o-kurse-' . strtolower($docNo) . '.pdf', $bytes, $me,
+            array('docNumber' => $docNo, 'verificationCode' => $verifyCode, 'signingMethod' => 'leadership_facsimile',
+                'signers' => dv_org_signer_records('facsimile'), 'requestId' => $requestId,
+                'metadata' => array('cohortId' => (string) $cohort['id'], 'passedCount' => $passedCount, 'totalCount' => $totalCount))) : null;
+        if (!$stored) fail('Справка сформирована, но не удалось сохранить её в банке документов.', 500);
         /* баллы за завершение курса — один раз на пару набор-ученик */
         $awarded = 0;
         if (function_exists('points_add')) {
@@ -1052,20 +1406,28 @@ function school_platform_routes($act, $dir) {
             'filename' => 'spravka-o-kurse-' . date('Y-m-d') . '.pdf',
             'mime' => 'application/pdf',
             'data' => base64_encode($bytes),
+            'document' => function_exists('dv_public_document') ? dv_public_document($dir, $stored['record']) : null,
+            'verificationCode' => $verifyCode,
             'awarded' => $awarded,
         ));
     }
 
     /* ---- ученики набора: прогресс для редакции ---- */
     if ($act === 'school-cohort-students') {
-        if (!can($me, 'school.manage') && !can($me, 'school.teach') && !can($me, 'school.review')
-            && !can($me, 'school.enroll')) {
+        if (!can($me, 'school.manage') && !can($me, 'school.teach') && !can($me, 'school.review')) {
             fail('Список набора видит редакция школы.', 403);
         }
         $cohortId = text((string) (isset($in['cohortId']) ? $in['cohortId'] : ''), 40);
+        if (!school_cohort_by_id($dir, $cohortId)) fail('Набор не найден.', 404);
         $totalCount = count(array_filter(read_school_assignments($dir), function ($a) use ($cohortId) {
             return (string) (isset($a['cohortId']) ? $a['cohortId'] : '') === (string) $cohortId;
         }));
+        $moduleIds = array();
+        foreach (read_school_modules($dir) as $module) {
+            if ((string) (isset($module['cohortId']) ? $module['cohortId'] : '') === (string) $cohortId) {
+                $moduleIds[] = (string) $module['id'];
+            }
+        }
         $acceptedIds = array();
         foreach (read_school_assignments($dir) as $a) {
             if ((string) (isset($a['cohortId']) ? $a['cohortId'] : '') !== (string) $cohortId) continue;
@@ -1085,6 +1447,8 @@ function school_platform_routes($act, $dir) {
             foreach ($acceptedIds as $uids) {
                 if (in_array($uid, $uids, true)) $passed++;
             }
+            $completedModules = school_completed_modules($dir, $uid, $cohortId);
+            $modulesDone = count(array_intersect($moduleIds, $completedModules));
             $out[] = array(
                 'userId' => $uid,
                 'name' => isset($st['name']) ? $st['name'] : '',
@@ -1092,6 +1456,8 @@ function school_platform_routes($act, $dir) {
                 'direction' => isset($st['direction']) ? $st['direction'] : '',
                 'accepted' => $passed,
                 'total' => $totalCount,
+                'modulesDone' => $modulesDone,
+                'modulesTotal' => count($moduleIds),
                 'points' => function_exists('points_balance') ? points_balance($dir, $uid) : 0,
             );
         }
@@ -1317,7 +1683,8 @@ function school_platform_routes($act, $dir) {
         $cohort = school_user_cohort($dir, $me['id']);
         if (!$cohort) {
             respond(array('ok' => true, 'cohort' => null, 'assignments' => array(), 'subs' => array(),
-                'open' => !is_null(school_open_cohort($dir))));
+                'modules' => array(), 'quizzes' => array(), 'completedModules' => array(),
+                'moduleProgress' => array(), 'open' => !is_null(school_open_cohort($dir))));
         }
         $assignments = array_values(array_filter(read_school_assignments($dir), function ($a) use ($cohort) {
             return (string) $a['cohortId'] === (string) $cohort['id'];
@@ -1325,7 +1692,8 @@ function school_platform_routes($act, $dir) {
         usort($assignments, function ($a, $b) { return (int) $a['order'] - (int) $b['order']; });
         $mine = array();
         foreach (read_school_subs($dir) as $s) {
-            if ((string) $s['userId'] === (string) $me['id']) {
+            if ((string) $s['userId'] === (string) $me['id']
+                && (string) (isset($s['cohortId']) ? $s['cohortId'] : '') === (string) $cohort['id']) {
                 $mine[] = school_sub_public($s);
             } else if ((string) $s['cohortId'] === (string) $cohort['id']
                 && $s['status'] === 'accepted' && slen(isset($s['groupNote']) ? $s['groupNote'] : '') > 0) {
@@ -1346,17 +1714,22 @@ function school_platform_routes($act, $dir) {
         }
         usort($mods, function ($a, $b) { return (int) $a['order'] - (int) $b['order']; });
         $quizzes = array();
+        $quizIds = array();
         foreach (read_school_quizzes($dir) as $q) {
             if ((string) (isset($q['cohortId']) ? $q['cohortId'] : '') !== (string) $cohort['id']) continue;
+            $quizIds[(string) $q['id']] = true;
             $quizzes[] = school_quiz_public($q);
         }
         $myQuiz = array();
         foreach (read_json($dir . '/school-quiz-results.json', array()) as $r) {
-            if ((string) (isset($r['userId']) ? $r['userId'] : '') !== (string) $me['id']) continue;
-            $myQuiz[(string) $r['quizId']] = school_quiz_result_public($r);
+            $quizId = (string) (isset($r['quizId']) ? $r['quizId'] : '');
+            if ((string) (isset($r['userId']) ? $r['userId'] : '') !== (string) $me['id'] || !isset($quizIds[$quizId])) continue;
+            $myQuiz[$quizId] = school_quiz_result_public($r);
         }
+        $completedModules = school_completed_modules($dir, $me['id'], $cohort['id']);
         respond(array('ok' => true, 'cohort' => array('id' => $cohort['id'], 'name' => $cohort['name']),
             'assignments' => $assignments, 'subs' => $mine, 'modules' => $mods, 'quizzes' => $quizzes,
+            'completedModules' => $completedModules, 'moduleProgress' => $completedModules,
             'myQuiz' => $myQuiz,
             'points' => function_exists('points_balance') ? points_balance($dir, $me['id']) : 0));
     }

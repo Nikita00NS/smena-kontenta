@@ -100,6 +100,8 @@ def main():
               "указаны автоматизированные средства обработки: " + name)
         check("пересылка почтой" in p_variant,
               "цель включает выдачу карты лично или почтой: " + name)
+        check("Паспортные данные и адрес регистрации для заявки на карту не запрашиваются" in p_variant,
+              "форма не объявляет сбор паспортных данных для карты: " + name)
         check("отдельное согласие на распространение" in p_variant,
               "обработка не смешана с распространением: " + name)
         check("сфотограф" not in p_variant and "загрузите" not in p_variant and "личном кабинете" not in p_variant,
@@ -149,12 +151,27 @@ def main():
 
     # --- политика и соглашение -------------------------------------------------
     reader, privacy = text_of("politika-konfidencialnosti.pdf")
+    policy_pages = [norm(page.extract_text() or "") for page in reader.pages]
+    check(len(reader.pages) == 6, "у политики нет почти пустой страницы после заключительных положений", len(reader.pages))
+    check("9.3." in policy_pages[-1] and "10. Реквизиты оператора и подписи" in policy_pages[-1],
+          "заключительные положения и реквизиты оператора размещены на одной странице", policy_pages[-1][:180])
+    check(len(policy_pages[-1].split()) >= 100, "финальная страница политики заполнена содержательно", len(policy_pages[-1].split()))
     pv = norm(privacy)
     check("Действует с" in pv, "у политики указана дата вступления в силу")
     check("являются распространением персональных данных" in pv,
           "политика объясняет, что публикация имени и работы — распространение")
     check("трёх рабочих дней" in pv, "в политике есть срок прекращения распространения")
     check("localStorage" in pv, "политика описывает реальное хранилище браузера")
+    check("закрытое — 90 дней после закрытия, затем удаляется" in pv,
+          "политика задаёт удаление закрытых обращений поддержки через 90 дней")
+    check("резервные копии могут сохранять данные ещё до 14 дней после удаления" in pv,
+          "политика раскрывает дополнительное хранение в резервных копиях")
+    check("копия письма с ответом может оставаться в почтовом ящике адресата" in pv,
+          "политика отделяет 90-дневную запись от копии email у адресата")
+    check("не запрашиваются" in pv and "адрес регистрации" in pv,
+          "политика не заявляет о сборе паспортных данных для пресс-карты")
+    check("контрольные суммы файлов" in pv and "проверкой восстановления" not in pv,
+          "политика сообщает о проверке копий, но не заявляет непроверенное восстановление")
     for title, url in social_links():
         check(url in pv, "площадка в политике: " + title, url)
 
@@ -182,9 +199,23 @@ def main():
             check("10.1" in body, "основание — статья 10.1: " + name)
     check("продлён" in tm and "отозвать" in tm, "у карты есть продление и отзыв")
 
-    # --- оформление: без колонтитулов и служебных приписок ---------------------
+    # --- выпуск, оформление и защита печатной карты ---------------------------
+    check(not os.path.exists(os.path.join(DOCS_DIR, "blank-press-karty.pdf")),
+          "публичный пустой бланк пресс-карты удалён")
+    legal_builder = open(os.path.join(ROOT, "tools", "build-legal.py"), encoding="utf-8").read()
+    check("def card_blank" not in legal_builder and "blank-press-karty.pdf" not in legal_builder,
+          "генератор юридических документов не создаёт публичный бланк карты")
+    check("assets/docs/blank-press-karty.pdf" not in src,
+          "пустой бланк не опубликован в каталоге документов")
+
+    _, press_kit = text_of("press-kit.pdf")
+    pk = norm(press_kit)
+    check("готовит и выдаёт редакция" in pk and "Статус проверяется онлайн" in pk,
+          "пресс-кит сообщает, что карту печатает и выдаёт редакция")
+    check("бланк для печати" not in pk.lower(),
+          "пресс-кит не предлагает владельцу печатать карту самостоятельно")
+
     banned = [
-        "ПРЕСС-КИТ · ВЕРСИЯ",
         "Молодёжное медиа · медиашкола · сообщество авторов",
         "Приложение №",
         "проверяет юрист",
@@ -193,9 +224,12 @@ def main():
     for name in sorted(os.listdir(DOCS_DIR)):
         if not name.endswith(".pdf"):
             continue
-        _, body = text_of(name)
+        reader, body = text_of(name)
         found = [word for word in banned if word.lower() in body.lower()]
-        check(not found, "без шапок и приписок: " + name, found)
+        check(not found, "без отладочных приписок: " + name, found)
+        created = reader.metadata.creation_date if reader.metadata else None
+        check(created is not None and created.date().isoformat() == "2026-11-12",
+              "дата метаданных PDF согласована с выпуском: " + name, created)
 
     print("\n=== ИТОГ ===")
     print("проверок пройдено:", ok_count)

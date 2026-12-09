@@ -14,8 +14,8 @@ function private_media_read($dir) {
     return is_array($rows) ? $rows : array();
 }
 
-function private_media_url($id) {
-    return '/api/index.php?action=private-media&id=' . rawurlencode($id);
+function private_media_url($id, $download = false) {
+    return '/api/index.php?action=private-media&id=' . rawurlencode($id) . ($download ? '&download=1' : '');
 }
 
 function private_media_record($dir, $id) {
@@ -26,7 +26,7 @@ function private_media_record($dir, $id) {
 
 function private_media_capability($kind) {
     $map = array('consent' => 'consents.review', 'portfolio' => 'portfolio.review',
-        'editorial' => 'editorials.review');
+        'editorial' => 'editorials.review', 'official' => 'docs.view');
     return isset($map[$kind]) ? $map[$kind] : '';
 }
 
@@ -118,12 +118,17 @@ function private_media_user($dir) {
     if (!is_array($rows) || !isset($rows[$key]) || (int) $rows[$key]['exp'] < time()) return null;
     $session = $rows[$key];
     $tokens = read_json(tokens_file($dir), array());
-    if (!is_array($tokens)) return null;
-    foreach ($tokens as $token => $info) {
-        if (!is_array($info) || (int) $info['exp'] < time() || $info['id'] !== $session['userId']) continue;
-        if (!hash_equals($session['tokenHash'], hash('sha256', (string) $token))) continue;
-        $user = user_by_token($dir, (string) $token);
-        return $user && empty($user['deletedAt']) ? $user : null;
+    if (!is_array($tokens) || empty($session['tokenHash'])) return null;
+    foreach ($tokens as $tokenKey => $info) {
+        if (!is_array($info) || (int) $info['exp'] < time() || (string) $info['id'] !== (string) $session['userId']) continue;
+        $storedHash = preg_match('/^[a-f0-9]{64}$/', (string) $tokenKey)
+            ? (string) $tokenKey : hash('sha256', (string) $tokenKey);
+        if (!hash_equals((string) $session['tokenHash'], $storedHash)) continue;
+        foreach (read_users($dir) as $user) {
+            if ((string) $user['id'] !== (string) $session['userId']) continue;
+            if (!empty($user['deletedAt']) || (isset($user['status']) && in_array($user['status'], array('deleted', 'suspended'), true))) return null;
+            return $user;
+        }
     }
     return null;
 }
@@ -135,7 +140,7 @@ function private_media_revoke_user($dir, $userId) {
     write_json(private_sessions_file($dir), $rows);
 }
 
-function private_media_serve($dir, $record) {
+function private_media_serve($dir, $record, $download = false, $filename = '') {
     $path = private_media_dir($dir) . '/' . $record['id'] . '.bin';
     if (!is_file($path)) { http_response_code(404); exit; }
     $types = array('jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp',
@@ -144,7 +149,11 @@ function private_media_serve($dir, $record) {
     $ext = $record['ext'];
     if (!isset($types[$ext])) { http_response_code(404); exit; }
     header('Content-Type: ' . $types[$ext]);
-    header('Content-Disposition: inline; filename="document.' . $ext . '"');
+    $filename = basename(str_replace(array("\r", "\n", '"', "\\"), '', (string) $filename));
+    if ($filename === '' || $filename === '.') $filename = 'document.' . $ext;
+    $fallback = preg_replace('/[^A-Za-z0-9._-]/', '_', $filename);
+    $mode = $download || (!empty($_GET['download']) && (string) $_GET['download'] === '1') ? 'attachment' : 'inline';
+    header("Content-Disposition: " . $mode . "; filename=\"" . $fallback . "\"; filename*=UTF-8''" . rawurlencode($filename));
     header('Cache-Control: private, no-store');
     header('Content-Length: ' . filesize($path));
     header("Content-Security-Policy: default-src 'none'; sandbox");

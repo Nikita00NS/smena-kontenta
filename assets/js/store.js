@@ -1220,6 +1220,12 @@ window.Store = (function () {
       throw apiError(res);
     });
   }
+  function documentVerify(number, code) {
+    return api("document-verify", { number: number || "", code: code || "" }).then(function (res) {
+      if (res && res.ok) return res;
+      throw apiError(res);
+    });
+  }
 
   function cardActPdf(id) {
     return withToken("card-act-pdf", { id: id || "" }).then(function (res) {
@@ -1229,7 +1235,8 @@ window.Store = (function () {
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       return {
         blob: new Blob([bytes], { type: res.mime || "application/pdf" }),
-        filename: res.filename || "akt-vidachi.pdf",
+        filename: res.filename || "akt-peredachi-karty.pdf",
+        document: res.document || null,
       };
     });
   }
@@ -1242,6 +1249,8 @@ window.Store = (function () {
     return {
       blob: new Blob([bytes], { type: res.mime || "application/pdf" }),
       filename: res.filename || "document.pdf",
+      document: res.document || null,
+      verificationCode: res.verificationCode || "",
     };
   }
 
@@ -1254,13 +1263,42 @@ window.Store = (function () {
     return {
       blob: new Blob([bytes], { type: res.mime || "text/plain" }),
       filename: res.filename || "file.csv",
+      document: res.document || null,
+      verificationCode: res.verificationCode || "",
     };
   }
 
-  function personCertPdf(userId) { return withToken("person-cert-pdf", { userId: userId }).then(pdfResponse); }
-  function personThanksPdf(userId, text) { return withToken("person-thanks-pdf", { userId: userId, text: text || "" }).then(pdfResponse); }
+  function personCertPdf(userId, requestId) { return withToken("person-cert-pdf", { userId: userId, requestId: requestId || "" }).then(pdfResponse); }
+  function personThanksPdf(userId, text, requestId) { return withToken("person-thanks-pdf", { userId: userId, text: text || "", requestId: requestId || "" }).then(pdfResponse); }
   function personNote(userId, text) { return withToken("person-note", { userId: userId, text: text || "" }); }
   function personStatus(userId, status, reason) { return withToken("person-status", { userId: userId, status: status, reason: reason || "" }); }
+
+  /* Общий банк документов и запросы на выдачу. */
+  function documentBank(userId) { return withToken("document-bank", userId ? { userId: userId } : {}); }
+  function documentRequests(userId) { return withToken("document-requests", userId ? { userId: userId } : {}); }
+  function documentRequestCreate(type, purpose) {
+    return withToken("document-request-create", { type: type || "other", purpose: purpose || "" });
+  }
+  function documentRequestExternal(fields) {
+    return withToken("document-request-external", Object.assign({ confirm: getConfirm() }, fields || {}));
+  }
+  function documentRequestQueue() { return withToken("document-request-queue", {}); }
+  function documentRequestReview(id, status, note) {
+    return withToken("document-request-review", { confirm: getConfirm(), id: id, status: status, note: note || "" });
+  }
+  function documentUpload(fields) {
+    return withToken("document-upload", Object.assign({ confirm: getConfirm() }, fields || {}));
+  }
+  function documentReview(id, decision, note) {
+    return withToken("document-review", { confirm: getConfirm(), id: id, decision: decision, note: note || "" });
+  }
+  function documentRevoke(id, reason) {
+    return withToken("document-revoke", { confirm: getConfirm(), id: id, reason: reason || "" });
+  }
+  function annualAgreementInfo() { return withToken("annual-agreement-info", {}); }
+  function annualAgreementCode() { return withToken("annual-agreement-code", {}); }
+  function annualAgreementSign(code) { return withToken("annual-agreement-sign", { code: String(code || "").trim() }); }
+  function annualAgreementPaper() { return withToken("annual-agreement-paper", {}).then(pdfResponse); }
 
   /* платформа медиашколы */
   function schoolCohorts() { return withToken("school-cohorts"); }
@@ -1269,6 +1307,10 @@ window.Store = (function () {
   function schoolAssignmentAdd(cohortId, title, brief, dueAt) {
     return withToken("school-assignment-add", { cohortId: cohortId, title: title || "", brief: brief || "", dueAt: dueAt || "" });
   }
+  function schoolAssignmentSet(id, fields) {
+    return withToken("school-assignment-set", Object.assign({ id: id }, fields || {}));
+  }
+  function schoolAssignmentDelete(id) { return withToken("school-assignment-delete", { id: id }); }
   function schoolAssignments(cohortId) { return withToken("school-assignments", { cohortId: cohortId || "" }); }
   function schoolSubQueue(cohortId) { return withToken("school-sub-queue", { cohortId: cohortId || "" }); }
   function schoolSubReview(id, decision, points, groupNote, personalNote, aiChecked) {
@@ -1278,6 +1320,29 @@ window.Store = (function () {
     });
   }
   function schoolMyCourse() { return withToken("school-my-course"); }
+  function schoolCalendar(cohortId, from, to) {
+    return withToken("school-calendar", { cohortId: cohortId || "", from: from || "", to: to || "" });
+  }
+  function schoolEventAdd(cohortId, fields) {
+    fields = fields || {};
+    return withToken("school-event-add", {
+      cohortId: cohortId || "", type: fields.type || "meeting", title: fields.title || "",
+      description: fields.description || "", startsAt: fields.startsAt || "",
+      endsAt: fields.endsAt || "", link: fields.link || "",
+    });
+  }
+  function schoolEventSet(id, fields) {
+    fields = fields || {};
+    var payload = { id: id };
+    ["type", "title", "description", "startsAt", "endsAt", "link"].forEach(function (key) {
+      if (key in fields) payload[key] = fields[key];
+    });
+    return withToken("school-event-set", payload);
+  }
+  function schoolEventDelete(id) { return withToken("school-event-delete", { id: id || "" }); }
+  function schoolModuleComplete(moduleId) {
+    return withToken("school-module-complete", { moduleId: moduleId || "" });
+  }
   function schoolModules(cohortId) { return withToken("school-modules", { cohortId: cohortId || "" }); }
   function schoolModuleAdd(cohortId, title, body, checklist, assignmentId) {
     return withToken("school-module-add", {
@@ -1317,7 +1382,9 @@ window.Store = (function () {
   function schoolDiary(cohortId) { return withToken("school-diary", { cohortId: cohortId || "" }); }
   function schoolSubRemind(subId) { return withToken("school-sub-remind", { subId: subId || "" }); }
   function schoolCohortStudents(cohortId) { return withToken("school-cohort-students", { cohortId: cohortId || "" }); }
-  function schoolGraduationPdf(userId) { return withToken("school-graduation-pdf", { userId: userId || "" }).then(fileResponse); }
+  function schoolGraduationPdf(userId, requestId) {
+    return withToken("school-graduation-pdf", { userId: userId || "", requestId: requestId || "" }).then(fileResponse);
+  }
   function schoolInvite(cohortId) { return withToken("school-invite", { cohortId: cohortId || "" }); }
   function schoolPostDraft(cohortId, tone, seed) {
     return withToken("school-post-draft", { cohortId: cohortId || "", tone: tone || "warm", seed: seed || 1 });
@@ -1327,8 +1394,8 @@ window.Store = (function () {
     return withToken("school-sub-send", { assignmentId: assignmentId, text: text || "", aiNote: aiNote || "" });
   }
 
-  function cardPdf(id) {
-    return withToken("card-pdf", { id: id || "" }).then(function (res) {
+  function cardPdf(id, requestId) {
+    return withToken("card-pdf", { id: id || "", requestId: requestId || "" }).then(function (res) {
       if (!res.data) throw new Error("Сервер не вернул PDF карты.");
       var bin = window.atob(res.data);
       var bytes = new Uint8Array(bin.length);
@@ -1336,12 +1403,18 @@ window.Store = (function () {
       return {
         blob: new Blob([bytes], { type: res.mime || "application/pdf" }),
         filename: res.filename || "press-karta.pdf",
+        document: res.document || null,
+        verificationCode: res.verificationCode || "",
       };
     });
   }
 
   function cardDispatch(id, tracking) {
     return withToken("card-dispatch", { id: id, tracking: tracking || "" });
+  }
+
+  function cardHandover(id, date, place) {
+    return withToken("card-handover", { id: id, date: date || "", place: place || "" });
   }
 
   function cardRevoke(id, note) {
@@ -1826,7 +1899,14 @@ window.Store = (function () {
     var token = readToken();
     if (!token) return Promise.reject(new Error("Войдите в аккаунт."));
     return api("confirm-check", { token: token, code: code }).then(function (res) {
-      if (res && res.ok) return true;
+      if (res && res.ok) {
+        if (res.user) {
+          cacheUser(res.user);
+          mirrorUser(res.user);
+          emit();
+        }
+        return true;
+      }
       throw new Error((res && res.error) || "Код не подошёл.");
     });
   }
@@ -2022,8 +2102,34 @@ window.Store = (function () {
 
   function recoveryRequest(email, note) {
     return api("recovery-request", { email: email, note: note }).then(function (res) {
-      if (res && res.ok) return { ok: true, mailSent: !!res.mailSent };
+      if (res && res.ok) return { ok: true, message: res.message || "Если аккаунт существует, инструкции придут на его почту, если почта проекта доступна." };
       return { ok: false, error: (res && res.error) || "Заявка не отправилась." };
+    }, function () {
+      return { ok: false, error: "Сервер недоступен. Попробуйте ещё раз." };
+    });
+  }
+
+  function recoveryLinkRequest(email) {
+    return api("recovery-link-request", { email: email }).then(function (res) {
+      if (res && res.ok) return { ok: true, message: res.message || "Если адрес зарегистрирован, ссылка отправлена." };
+      return { ok: false, error: (res && res.error) || "Не удалось запросить ссылку." };
+    }, function () {
+      return { ok: false, error: "Сервер недоступен. Попробуйте ещё раз." };
+    });
+  }
+
+  function recoveryLinkReset(token, pass) {
+    return api("recovery-link-reset", { token: token, pass: pass }).then(function (res) {
+      if (res && res.ok && res.token) {
+        saveToken(res.token);
+        if (res.user) {
+          cacheUser(res.user);
+          mirrorUser(res.user);
+        }
+        emit();
+        return { ok: true, user: res.user || null };
+      }
+      return { ok: false, error: (res && res.error) || "Ссылка недействительна или истекла." };
     }, function () {
       return { ok: false, error: "Сервер недоступен. Попробуйте ещё раз." };
     });
@@ -2135,6 +2241,41 @@ window.Store = (function () {
     });
   }
 
+  /* Отдельные пространства редакций. Маршруты проверяют права и редакцию
+     на сервере; эти методы — только транспортный слой интерфейса. */
+  var EDITORIAL_CONTROL_ACTIONS = [
+    "editorial-position-save", "editorial-appointment-save", "editorial-appointment-close",
+    "editorial-document-save", "editorial-document-review", "editorial-mode-save", "editorial-election-create",
+    "editorial-election-nominate", "editorial-election-start-voting", "editorial-election-vote",
+    "editorial-election-close", "editorial-election-cancel", "editorial-veto-create",
+    "editorial-veto-appeal", "editorial-veto-review", "editorial-material-review",
+    "editorial-document-revoke-signature",
+  ];
+  function editorialControlList() {
+    return withToken("editorial-control-list", {});
+  }
+  function editorialControlView(editorialId) {
+    return withToken("editorial-control-view", { editorialId: editorialId });
+  }
+  function editorialControlAction(action, payload) {
+    if (EDITORIAL_CONTROL_ACTIONS.indexOf(action) === -1) {
+      return Promise.reject(new Error("Неизвестное действие пространства редакции."));
+    }
+    return withToken(action, Object.assign({ confirm: getConfirm() }, payload || {}));
+  }
+  function editorialDocumentVerify(editorialId, documentId) {
+    return withToken("editorial-document-verify", { editorialId: editorialId, documentId: documentId });
+  }
+  function editorialDocumentSignRequest(editorialId, documentId) {
+    return withToken("editorial-document-sign-request", { editorialId: editorialId, documentId: documentId });
+  }
+  function editorialDocumentSign(editorialId, documentId, challengeId, code, acknowledged) {
+    return withToken("editorial-document-sign", {
+      editorialId: editorialId, documentId: documentId, challengeId: challengeId,
+      code: String(code || "").trim(), acknowledged: !!acknowledged,
+    });
+  }
+
   function editorialReview(id, decision, note) {
     var token = readToken();
     if (!token) return Promise.reject(new Error("Войдите в аккаунт."));
@@ -2223,19 +2364,40 @@ window.Store = (function () {
     apiCardQueue: apiCardQueue,
     apiCardReview: apiCardReview,
     cardVerify: cardVerify,
+    documentVerify: documentVerify,
     cardPdf: cardPdf,
     personCertPdf: personCertPdf,
     personThanksPdf: personThanksPdf,
     personNote: personNote,
     personStatus: personStatus,
+    documentBank: documentBank,
+    documentRequests: documentRequests,
+    documentRequestCreate: documentRequestCreate,
+    documentRequestExternal: documentRequestExternal,
+    documentRequestQueue: documentRequestQueue,
+    documentRequestReview: documentRequestReview,
+    documentUpload: documentUpload,
+    documentReview: documentReview,
+    documentRevoke: documentRevoke,
+    annualAgreementInfo: annualAgreementInfo,
+    annualAgreementCode: annualAgreementCode,
+    annualAgreementSign: annualAgreementSign,
+    annualAgreementPaper: annualAgreementPaper,
     schoolCohorts: schoolCohorts,
     schoolCohortCreate: schoolCohortCreate,
     schoolCohortSet: schoolCohortSet,
     schoolAssignmentAdd: schoolAssignmentAdd,
+    schoolAssignmentSet: schoolAssignmentSet,
+    schoolAssignmentDelete: schoolAssignmentDelete,
     schoolAssignments: schoolAssignments,
     schoolSubQueue: schoolSubQueue,
     schoolSubReview: schoolSubReview,
     schoolMyCourse: schoolMyCourse,
+    schoolCalendar: schoolCalendar,
+    schoolEventAdd: schoolEventAdd,
+    schoolEventSet: schoolEventSet,
+    schoolEventDelete: schoolEventDelete,
+    schoolModuleComplete: schoolModuleComplete,
     schoolModules: schoolModules,
     schoolModuleAdd: schoolModuleAdd,
     schoolModuleSet: schoolModuleSet,
@@ -2257,6 +2419,7 @@ window.Store = (function () {
     schoolSubSend: schoolSubSend,
     cardActPdf: cardActPdf,
     cardDispatch: cardDispatch,
+    cardHandover: cardHandover,
     cardRevoke: cardRevoke,
     cardExtend: cardExtend,
     pointsHistory: pointsHistory,
@@ -2349,6 +2512,8 @@ window.Store = (function () {
     supportClose: supportClose,
     recoveryReset: recoveryReset,
     recoveryRequest: recoveryRequest,
+    recoveryLinkRequest: recoveryLinkRequest,
+    recoveryLinkReset: recoveryLinkReset,
     recoveryCode: recoveryCode,
     recoveryQueue: recoveryQueue,
     recoveryIssue: recoveryIssue,
@@ -2359,6 +2524,12 @@ window.Store = (function () {
     editorialMine: editorialMine,
     editorialReview: editorialReview,
     editorialQueue: editorialQueue,
+    editorialControlList: editorialControlList,
+    editorialControlView: editorialControlView,
+    editorialControlAction: editorialControlAction,
+    editorialDocumentVerify: editorialDocumentVerify,
+    editorialDocumentSignRequest: editorialDocumentSignRequest,
+    editorialDocumentSign: editorialDocumentSign,
     changePassword: changePassword,
     portfolio: portfolio,
     refreshPortfolio: refreshPortfolio,

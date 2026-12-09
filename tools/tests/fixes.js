@@ -1,6 +1,6 @@
-/* Правки раунда 2: гейт редактора, пресс-карта с данными и актом, чистка
-   настроек, фильтр журнала и экспорт в панели.
-   Запуск: node tools/tests/fixes.js */
+/* Регрессионные проверки редактора, пресс-карты, настроек и панели редакции.
+   Карта отдельно показывает одобрение и фактическое вручение; PDF доступен только
+   редакции. Запуск: node tools/tests/fixes.js */
 const fs = require("node:fs");
 const path = require("node:path");
 const { JSDOM, VirtualConsole } = require("jsdom");
@@ -55,8 +55,9 @@ const ISSUED_CARD = {
   current: {
     id: "c1", status: "issued", number: "СК-2026-0042", verifyCode: "ABCDEFGH",
     authorName: "Проверка Карты", authorRegion: "moskva",
-    issuedAt: "2026-11-10T12:00:00Z", validUntil: "2027-11-10T12:00:00Z",
-    issuePlace: "Москва, лично",
+    approvedAt: "2026-11-10T12:00:00Z", issuedAt: "2026-11-10T12:00:00Z",
+    handedOverAt: "", handedOverPlace: "", validUntil: "2027-11-10T12:00:00Z",
+    delivery: { method: "personal" }, issuePlace: "Москва, редакция",
   },
 };
 
@@ -108,17 +109,10 @@ const ISSUED_CARD = {
     dom.window.close();
   }
 
-  /* 3. Пресс-карта: данные, уточнения, акт выдачи */
+  /* 3. Пресс-карта: дата решения отдельно от личного вручения, без PDF у автора */
   {
-    let actAsked = 0;
     const { dom } = makeDom("/profile/index.html", `
       Store.apiCardStatus = function () { return Promise.resolve(${JSON.stringify(ISSUED_CARD)}); };
-      Store.cardPdf = function () { return Promise.resolve({ blob: new Blob(), filename: "karta.pdf" }); };
-      window.__actAsked = 0;
-      Store.cardActPdf = function () {
-        window.__actAsked++;
-        return Promise.resolve({ blob: new Blob(), filename: "akt.pdf" });
-      };
       Store.consent = function () { return { status: "approved" }; };
     `, (w) => {
       w.localStorage.setItem("smena_token_v1", "fix-token");
@@ -136,16 +130,14 @@ const ISSUED_CARD = {
     const data = cardPanel.querySelector(".pcard-data");
     check("в данных есть номер карты", /СК-2026-0042/.test(data.textContent));
     check("в данных есть срок действия", /2027/.test(data.textContent));
-    check("в данных есть способ получения", /лично/i.test(data.textContent));
+    check("дата одобрения показана отдельно", /Заявка одобрена/.test(data.textContent));
+    check("личная передача не подменяется одобрением", /Фактическая передача.*не отмечена/.test(data.textContent));
     check("блок «что можно уточнить» на месте", !!cardPanel.querySelector(".pcard-faq details"));
     check("уточнение про проверку карты", /\/verify/.test(cardPanel.querySelector(".pcard-faq").textContent));
-    const actBtn = cardPanel.querySelector("[data-card-act]");
-    check("кнопка «Акт выдачи (PDF)» у выданной карты", !!actBtn);
-    if (actBtn) actBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 300));
-    check("акт запрашивается у сервера", dom.window.__actAsked === 1, dom.window.__actAsked);
-    check("в описании акта названы оба основателя",
-      /Сирика Н\. С\./.test(cardPanel.textContent) && /Ильина Б\. П\./.test(cardPanel.textContent));
+    check("у владельца нет кнопки PDF карты или акта",
+      !cardPanel.querySelector("[data-card-pdf], [data-card-act], a[download]"));
+    check("владельцу доступна онлайн-проверка карты из кабинета",
+      !!cardPanel.querySelector('a[href^="/verify#"]') && /Проверить карту онлайн/.test(cardPanel.textContent));
     dom.window.close();
   }
 
@@ -248,7 +240,7 @@ const ISSUED_CARD = {
       w.localStorage.setItem("smena_token_v1", "fix-token");
       w.localStorage.setItem("smena_user_v1", JSON.stringify({
         id: "u_fix", name: "Ученик Школы", email: "school@example.ru", region: "moskva",
-        createdAt: "2026-11-01T00:00:00Z",
+        emailVerified: true, status: "active", createdAt: "2026-11-01T00:00:00Z",
       }));
       w.localStorage.setItem("smena_consent_v1", JSON.stringify({ status: "approved", kind: "processing" }));
       w.localStorage.setItem("smena_consent_distribution_v1", JSON.stringify({ status: "approved", kind: "distribution" }));

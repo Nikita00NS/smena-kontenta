@@ -22,12 +22,23 @@ if (!defined('SMENA_API')) {
 
 function ai_file($dir) { return $dir . '/ai-settings.json'; }
 
+/* Ключ из PHP-FPM/панели хостинга предпочтительнее JSON-настройки.
+   Он никогда не включается в публичный ответ API. */
+function ai_environment_key() {
+    $value = getenv('SMENA_AI_API_KEY');
+    if (($value === false || trim((string) $value) === '') && isset($_SERVER['SMENA_AI_API_KEY'])) {
+        $value = $_SERVER['SMENA_AI_API_KEY'];
+    }
+    return $value === false ? '' : trim((string) $value);
+}
+
 function ai_settings($dir) {
     $saved = read_json(ai_file($dir), array());
     if (!is_array($saved)) $saved = array();
+    $envKey = ai_environment_key();
     return array(
         'provider' => 'deepseek',
-        'key' => isset($saved['key']) ? (string) $saved['key'] : '',
+        'key' => $envKey !== '' ? $envKey : (isset($saved['key']) ? (string) $saved['key'] : ''),
         'model' => isset($saved['model']) ? (string) $saved['model'] : '',
         'updatedAt' => isset($saved['updatedAt']) ? (string) $saved['updatedAt'] : '',
         'lastTest' => isset($saved['lastTest']) && is_array($saved['lastTest']) ? $saved['lastTest'] : null,

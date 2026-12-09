@@ -11,7 +11,7 @@
 
 $pages = array(
     'home', 'news', 'about', 'partners', 'region', 'media-school', 'school', 'press-card',
-    'docs', 'poisk', 'join', 'profile', 'write', 'admin', 'article',
+    'docs', 'poisk', 'join', 'profile', 'write', 'admin', 'editorial-admin', 'article',
     'support', 'founders', 'verify',
 );
 

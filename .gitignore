@@ -2,12 +2,36 @@
 api/data/*.json
 api/data/*.tmp
 api/data/probe.json
+# подлинные подписи руководителей хранятся только в закрытой папке данных
+api/data/signatures/
+# временные файлы для передачи подписей на проверку не попадают в релиз
+/.private-signature-inbox/
 
 # служебное
 .DS_Store
 *.log
 node_modules/
 __pycache__/
+.venv/
+
+# Секреты, локальные хранилища и резервные копии не коммитить
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.bak
+*.backup
+*.old
+*.orig
+*.swp
+*~
 
 # локальные проверки и черновики
 .scratch/

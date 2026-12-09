@@ -118,7 +118,10 @@
 
   function fmtDate(iso) {
     if (!iso) return "—";
-    var d = new Date(iso);
+    var dateOnly = String(iso).match(/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/);
+    var d = dateOnly
+      ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+      : new Date(iso);
     if (isNaN(d.getTime())) return "—";
     return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear();
   }
@@ -537,8 +540,9 @@
         '<section class="onboard__step" data-ob-step="2">' +
           "<h2>Добро пожаловать</h2>" +
           "<p>Публикует материалы редакция: всё, что вы пришлёте, сначала проходит проверку. " +
-          "Зарегистрироваться можно без заявок, а пресс-карта выдаётся по заявке — после пяти " +
-          "опубликованных материалов или трёх материалов от редакции.</p>" +
+          "Зарегистрироваться можно без заявок. Пять опубликованных материалов дают индивидуальному " +
+          "автору право подать заявку на пресс-карту; сотруднику редакции — по должности. Решение " +
+          "принимает редакция.</p>" +
           '<div class="onboard__actions">' +
             '<a class="btn btn--accent" href="/join" data-onboard-done>Войти на сайт</a>' +
             '<button class="btn btn--ghost" type="button" data-onboard-done>Просто посмотреть</button>' +
@@ -818,8 +822,8 @@
       '<span class="footer-note">Медиа о молодёжи и регионах России. Участие авторов бесплатное.</span>' +
       '<span class="footer-build" data-no-i18n title="Версия сборки сайта">версия ' +
       esc((SC && SC.build) || "?") + "</span>" +
-      '<span><a href="/assets/docs/politika-konfidencialnosti.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Конфиденциальность</a>' +
-      ' · <a href="/assets/docs/polzovatelskoe-soglashenie.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Соглашение</a>' +
+      '<span><a href="/assets/docs/politika-konfidencialnosti.pdf?v=2026-11-12-6" target="_blank" rel="noopener">Конфиденциальность</a>' +
+      ' · <a href="/assets/docs/polzovatelskoe-soglashenie.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Соглашение</a>' +
       ' · <a href="/docs">Документы</a></span>' +
       "</div></div>";
   }
@@ -952,7 +956,7 @@
         note.className = "support-note is-ok";
         note.innerHTML = "Обращение № " + esc(ticket.id.replace("sp_", "").toUpperCase()) +
           " принято. Ответим на " + esc(email) + " в течение суток." +
-          (ticket.mailed ? " Копия ушла редакции." : "") +
+          (ticket.mailed ? " Почтовый сервер принял уведомление редакции." : "") +
           " Сохраните номер — по нему быстрее найдём разговор.";
       }, function (err) {
         if (submit) submit.disabled = false;
@@ -1929,7 +1933,11 @@
     }
 
     var settings = Store.getSettings();
-    var isOwner = Store.can(user, "manage");
+    var canOpenAdmin = Store.can(user, "manage") || [
+      "server.diag", "people.view", "people.edit", "consents.review", "cards.view", "cards.issue",
+      "hiring.view", "school.manage", "school.teach", "school.review", "posts.review", "portfolio.review",
+      "docs.view", "docs.manage", "editorials.appoint", "mail.use", "mail.manage", "support.answer", "site.manage",
+    ].some(function (cap) { return Store.can(user, cap); });
     function hasCap(cap) { return Store.can(user, cap); }
 
     /* Роль на сервере могла измениться (выдали или сняли права директора,
@@ -1956,17 +1964,15 @@
     } catch (e) {}
 
 
-    if (!isOwner) {
+    if (!canOpenAdmin) {
       /* Понятный экран вместо «доступ только редакции»: кто вы для сервера,
          есть ли директор и что нажать, чтобы получить права. */
       host.innerHTML =
         '<section class="page-hero"><div class="wrap page-hero__grid"><div>' +
-        '<span class="kicker">Служебное</span><h1>Нужны права<br>директора</h1></div>' +
+        '<span class="kicker">Служебное</span><h1>Нужны служебные<br>права</h1></div>' +
         '<div class="page-hero__aside"><p class="lead">Вы вошли как «' + esc(user.name) +
-        "», роль: <b>" + esc(user.access || "Пользователь") + "</b>. Панель открывается роли " +
-        "«Директор» — её выдаёт владелец проекта паролем редакции.</p>" +
-        '<p class="form__note">Если вы владелец и права раньше были, нажмите «Обновить права» — ' +
-        "панель сверится с сервером. Первый директор проекта получает права кнопкой ниже.</p></div></div></section>" +
+        "», роль: <b>" + esc(user.access || "Пользователь") + "</b>. Панель показывает только разделы, доступ к которым подтверждён сервером.</p>" +
+        '<p class="form__note">Для медиашколы попросите редакцию назначить нужное полномочие: управление, преподавание или проверка работ. Если вы владелец и права раньше были, нажмите «Обновить права»; первый директор может получить доступ кнопкой ниже.</p></div></div></section>' +
         '<section class="section wrap"><div class="panel" style="padding:24px">' +
         '<div class="diag" data-gate-list><p class="form__note">Проверяем сервер…</p></div>' +
         '<div class="row" style="gap:10px;flex-wrap:wrap;margin-top:16px">' +
@@ -2073,8 +2079,9 @@
         ["overview", "Обзор", hasCap("server.diag")],
         ["people", "Люди", hasCap("people.view") || hasCap("people.edit") || hasCap("consents.review") || hasCap("cards.view") || hasCap("cards.issue")],
         ["team", "Сотрудники", hasCap("hiring.view")],
-        ["school", "Медиашкола", hasCap("hiring.view") || hasCap("school.manage")],
+        ["school", "Медиашкола", hasCap("hiring.view") || hasCap("school.manage") || hasCap("school.teach") || hasCap("school.review")],
         ["content", "Материалы", hasCap("posts.review") || hasCap("portfolio.review")],
+        ["documents", "Документы", hasCap("docs.view") || hasCap("docs.manage")],
         ["editorials", "Редакции", hasCap("editorials.appoint")],
         ["mail", "Почта", hasCap("mail.use") || hasCap("mail.manage")],
         ["support", "Поддержка", hasCap("support.answer")],
@@ -2101,10 +2108,14 @@
         try {
           fn();
         } catch (e) {
-          if (el) el.innerHTML = '<div class="admin-broken"><b>Раздел «' + esc(name) + "» не открылся</b>" +
-            "<p>Это сбой интерфейса, а не ваших данных. Обновите страницу — обычно помогает. " +
-            "Если повторится, напишите в поддержку и назовите раздел: «" + esc(name) + "».</p>" +
-            '<button class="btn btn--sm" type="button" onclick="window.location.reload()">Обновить панель</button></div>';
+          if (el) {
+            el.innerHTML = '<div class="admin-broken"><b>Раздел «' + esc(name) + "» не открылся</b>" +
+              "<p>Это сбой интерфейса, а не ваших данных. Обновите страницу — обычно помогает. " +
+              "Если повторится, напишите в поддержку и назовите раздел: «" + esc(name) + "».</p>" +
+              '<button class="btn btn--sm" type="button" data-admin-reload>Обновить панель</button></div>';
+            var reloadButton = el.querySelector("[data-admin-reload]");
+            if (reloadButton) reloadButton.addEventListener("click", function () { window.location.reload(); });
+          }
           if (window.console && console.error) console.error("Раздел панели не открылся:", name, e);
         }
       }
@@ -2116,12 +2127,13 @@
       if (hasCap("people.edit")) safeMount("Задачи", panel("people"), function () { mountTasksAdmin(panel("people")); });
       if (hasCap("posts.review")) safeMount("Материалы", panel("content"), function () { mountContent(panel("content")); });
       if (hasCap("portfolio.review")) safeMount("Портфолио", panel("content"), function () { mountPortfolioQueue(panel("content")); });
+      if (hasCap("docs.view") || hasCap("docs.manage")) safeMount("Банк документов", panel("documents"), function () { mountDocumentsAdmin(panel("documents")); });
       if (hasCap("editorials.appoint")) safeMount("Редакции", panel("editorials"), function () { mountEditorialQueue(panel("editorials")); });
       if (hasCap("support.answer")) safeMount("Поддержка", panel("support"), function () { mountSupportQueue(panel("support")); });
       if (hasCap("mail.use")) safeMount("Почта", panel("mail"), function () { mountMailClient(panel("mail")); });
       if (hasCap("mail.manage")) safeMount("Настройки почты", panel("mail"), function () { mountMailSettings(panel("mail")); });
       if (hasCap("hiring.view")) safeMount("Сотрудники", panel("team"), function () { mountHiringAdmin(panel("team")); });
-      if (hasCap("hiring.view") || hasCap("school.manage")) safeMount("Медиашкола", panel("school"), function () { mountSchoolAdmin(panel("school")); });
+      if (hasCap("hiring.view") || hasCap("school.manage") || hasCap("school.teach") || hasCap("school.review")) safeMount("Медиашкола", panel("school"), function () { mountSchoolAdmin(panel("school")); });
       if (hasCap("site.manage")) safeMount("Сайт", panel("site"), function () { mountSite(panel("site")); });
       if (hasCap("server.diag")) safeMount("Сервер", panel("server"), function () { mountDiag(panel("server")); });
 
@@ -2132,6 +2144,351 @@
 
     /* --- заявки на пресс-карту ---------------------------------------------- */
     /* --- портфолио авторов: работы вне сайта -------------------------------- */
+    function mountDocumentsAdmin(host) {
+      var old = $('[data-doc-vault-admin]', host);
+      if (old) old.remove();
+      var canManageDocs = Store.can(user, "docs.manage");
+      var canViewDocs = Store.can(user, "docs.view");
+      var section = document.createElement("section");
+      section.className = "section wrap doc-vault-admin";
+      section.setAttribute("style", "padding-top:8px");
+      section.setAttribute("data-doc-vault-admin", "");
+      section.innerHTML =
+        '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Закрытый архив</span>' +
+        "<h2>Банк документов</h2>" +
+        '<p class="sec-head__text">Документы участника, PDF, загруженные по запросу, приложения и история выдачи. ' +
+        "Открытие PDF позволяет прочитать и распечатать его в браузере; скачать можно отдельной кнопкой.</p></div>" +
+        '<button class="btn btn--ghost btn--sm" type="button" data-doc-vault-refresh>Обновить</button></div>' +
+        (canManageDocs ?
+          '<details class="panel doc-vault-external"><summary>Зарегистрировать запрос внешней организации</summary>' +
+          '<p class="form__note">Укажите участника, запросившую организацию/контакт и цель. Адрес для бумажной отправки здесь не задаётся.</p>' +
+          '<div data-confirm-slot style="display:none"></div>' +
+          '<form data-doc-external-form><div class="doc-vault-form-grid">' +
+          '<label class="field"><span>Участник</span><select data-doc-external-user required><option value="">Загружаем список…</option></select></label>' +
+          '<label class="field"><span>Организация или контакт</span><input type="text" data-doc-external-name maxlength="160" required></label>' +
+          '<label class="field"><span>Почта (если передана)</span><input type="email" data-doc-external-email maxlength="200"></label>' +
+          '<label class="field"><span>Вид документа</span><select data-doc-external-type><option value="authorship">Справка об авторстве</option>' +
+          '<option value="press_card">Документ о пресс-карте</option><option value="school">Справка о медиашколе</option>' +
+          '<option value="contract">Соглашение</option><option value="other">Другой документ</option></select></label>' +
+          '</div><label class="field"><span>Что запросили</span><textarea data-doc-external-purpose rows="3" maxlength="800" required></textarea></label>' +
+          '<div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><button class="btn btn--accent btn--sm" type="submit">Создать заявку</button>' +
+          '<span class="form__note" data-doc-external-status role="status"></span></div></form></details>' : "") +
+        '<div class="doc-vault-summary" data-doc-vault-summary><p class="form__note">Загружаем данные…</p></div>' +
+        '<label class="people-search doc-vault-search"><span>Поиск по участнику, номеру или названию</span>' +
+        '<input type="search" data-doc-vault-search placeholder="Например: авторство или СК-СП"></label>' +
+        '<div class="doc-vault-section"><div class="doc-vault-section__head"><h3>Запросы</h3>' +
+        '<span class="form__note" data-doc-vault-request-count></span></div><div data-doc-vault-requests></div></div>' +
+        '<div class="doc-vault-section"><div class="doc-vault-section__head"><h3>Документы</h3>' +
+        '<span class="form__note" data-doc-vault-doc-count></span></div><div data-doc-vault-list></div></div>' +
+        '<div data-confirm-slot style="display:none"></div>' +
+        '<p class="form__note" data-doc-vault-status role="status" aria-live="polite"></p>';
+      host.appendChild(section);
+
+      var summaryEl = $("[data-doc-vault-summary]", section);
+      var requestListEl = $("[data-doc-vault-requests]", section);
+      var docListEl = $("[data-doc-vault-list]", section);
+      var statusEl = $("[data-doc-vault-status]", section);
+      var requestCountEl = $("[data-doc-vault-request-count]", section);
+      var docCountEl = $("[data-doc-vault-doc-count]", section);
+      var searchEl = $("[data-doc-vault-search]", section);
+      var confirmSlots = $$('[data-confirm-slot]', section);
+      var confirmSlot = confirmSlots.length ? confirmSlots[confirmSlots.length - 1] : null;
+      var requests = [];
+      var documents = [];
+
+      function docStatus(doc) {
+        var map = { issued: "В банке участника", pending_review: "Ждёт проверки редакцией",
+          rejected: "Возвращён", revoked: "Отозван", expired: "Срок истёк", stored_scan: "Личное вложение", draft_form: "Неподписанная форма" };
+        return map[doc.status] || doc.status || "Сохранён";
+      }
+      function requestStatus(req) {
+        var map = { pending: "Новая", in_review: "В работе", issued: "Документ готов", rejected: "Отклонена" };
+        return map[req.status] || req.status || "Неизвестно";
+      }
+      function requestMatches(req, q) {
+        return !q || [req.userName, req.requesterName, req.requesterEmail, req.typeLabel, req.purpose, req.note, req.id]
+          .join(" ").toLowerCase().indexOf(q) !== -1;
+      }
+      function documentMatches(doc, q) {
+        return !q || [doc.ownerName, doc.title, doc.type, doc.docNumber, doc.filename, doc.metadata && doc.metadata.formatLabel]
+          .join(" ").toLowerCase().indexOf(q) !== -1;
+      }
+      function docFormat(doc) {
+        if (doc.source === "private_upload") return (doc.metadata && doc.metadata.formatLabel) || "Загруженное вложение; формат не установлен";
+        if (doc.mime === "application/pdf" && doc.ext === "pdf") return "PDF-документ (содержимое и контрольная сумма проверены)";
+        if (doc.type === "press_card" && doc.source === "card_record") return "Запись пресс-карты; PDF ещё не сформирован";
+        return "Формат не подтверждён";
+      }
+      function signerLine(doc) {
+        var names = (doc.signers || []).map(function (signer) {
+          return (signer.name || "Подписант") + (signer.method ? " · " + signer.method : "");
+        });
+        if (names.length) return names.join("; ");
+        return doc.signatureTypeLabel || "Подписи не указаны";
+      }
+      function saveFile(file) {
+        var url = URL.createObjectURL(file.blob);
+        var a = document.createElement("a");
+        a.href = url; a.download = file.filename || "document.pdf";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      }
+      function actionError(err, note, retry) {
+        if (err && err.needConfirm) { askConfirm(confirmSlot, note || statusEl, retry); return true; }
+        if (note) note.textContent = (err && err.message) || "Не удалось выполнить действие.";
+        return false;
+      }
+
+      function renderRequest(req) {
+        var ext = req.requesterType === "external";
+        var canAct = canManageDocs && (req.status === "pending" || req.status === "in_review");
+        var owner = req.userName ? '<b>' + esc(req.userName) + '</b>' : 'Участник';
+        var requester = ext ? '<div class="doc-vault-meta"><b>Внешний запрос:</b> ' + esc(req.requesterName || "организация не указана") +
+          (req.requesterEmail ? ' · ' + esc(req.requesterEmail) : "") + '</div>' : '<div class="doc-vault-meta">Запрос от участника</div>';
+        var actions = "";
+        if (canAct) {
+          if (req.status === "pending") actions += '<button class="btn btn--sm" type="button" data-doc-request-start="' + esc(req.id) + '">Взять в работу</button>';
+          if (req.status === "in_review" && req.type === "authorship")
+            actions += '<button class="btn btn--sm btn--ghost" type="button" data-doc-request-generate="cert" data-request-id="' + esc(req.id) + '" data-user-id="' + esc(req.userId) + '">Сформировать справку</button>';
+          if (req.status === "in_review" && req.type === "school" && Store.can(user, "school.manage"))
+            actions += '<button class="btn btn--sm btn--ghost" type="button" data-doc-request-generate="school" data-request-id="' + esc(req.id) + '" data-user-id="' + esc(req.userId) + '">Сформировать справку школы</button>';
+          if (req.status === "in_review" && req.type === "press_card" && (Store.can(user, "cards.issue") || Store.can(user, "docs.manage")))
+            actions += '<button class="btn btn--sm btn--ghost" type="button" data-doc-request-generate="card" data-request-id="' + esc(req.id) + '">Сформировать PDF карты</button>';
+          actions += '<button class="btn btn--sm btn--ghost" type="button" data-doc-request-reject="' + esc(req.id) + '">Отклонить</button>';
+        }
+        var upload = canAct && req.status === "in_review" ?
+          '<div class="doc-vault-upload"><label>Название файла<input type="text" maxlength="160" data-doc-upload-title="' + esc(req.id) + '" value="' + esc(req.typeLabel || "Документ") + '"></label>' +
+          '<label>PDF из запроса<input type="file" accept="application/pdf,.pdf" data-doc-upload-file="' + esc(req.id) + '"></label>' +
+          '<button class="btn btn--sm btn--accent" type="button" data-doc-upload="' + esc(req.id) + '">Загрузить PDF на проверку</button></div>' : "";
+        return '<article class="doc-vault-request"><div class="doc-vault-request__head"><div><span class="kicker">' + esc(req.typeLabel || "Документ") +
+          '</span><h4>' + owner + '</h4></div><span class="status ' + (req.status === "issued" ? "status--pub" : req.status === "rejected" ? "status--rejected" : "status--pending") + '">' + esc(requestStatus(req)) + '</span></div>' +
+          requester + '<p>' + esc(req.purpose || "") + '</p>' +
+          (req.note ? '<p class="doc-vault-note">' + esc(req.note) + '</p>' : "") +
+          '<div class="doc-vault-meta">Заявка ' + esc(req.id) + ' · ' + esc(fmtDate(req.createdAt)) + '</div>' +
+          (actions ? '<div class="doc-vault-actions">' + actions + '</div>' : "") + upload +
+          '<span class="form__note" data-doc-request-note="' + esc(req.id) + '"></span></article>';
+      }
+
+      function renderDocument(doc) {
+        var statusClass = doc.status === "issued" ? "status--pub" : doc.status === "revoked" || doc.status === "rejected" || doc.status === "expired" ? "status--rejected" : "status--pending";
+        var open = "";
+        if (doc.fileUrl && doc.integrityStatus !== "integrity_error") {
+          var openLabel = doc.mime === "application/pdf" && doc.ext === "pdf" ? "Открыть / печатать PDF" : "Открыть файл";
+          open = '<a class="btn btn--sm" href="' + esc(doc.fileUrl) + '" target="_blank" rel="noopener">' + openLabel + '</a>' +
+            (doc.downloadUrl ? '<a class="btn btn--sm btn--ghost" href="' + esc(doc.downloadUrl) + '">Скачать файл</a>' : "");
+        } else if (doc.fileUrl) {
+          open = '<span class="form__note is-error">Файл скрыт: контрольная сумма не совпадает.</span>';
+        }
+        if (doc.generateCardId && canViewDocs && Store.can(user, "cards.issue")) open += '<button class="btn btn--sm" type="button" data-doc-card-generate="' + esc(doc.generateCardId) + '">Сформировать PDF карты</button>';
+        if (doc.verificationAvailable) open += '<a class="btn btn--sm btn--ghost" href="/verify">Проверить номер и код</a>';
+        var reviewActions = "";
+        if (canManageDocs && doc.status === "pending_review") {
+          reviewActions = '<div class="doc-vault-review"><label>Комментарий редакции<input type="text" maxlength="800" data-doc-review-note="' + esc(doc.id) + '"></label>' +
+            '<button class="btn btn--sm btn--accent" type="button" data-doc-review="approved" data-doc-id="' + esc(doc.id) + '">Проверено редакцией · опубликовать</button>' +
+            '<button class="btn btn--sm btn--ghost" type="button" data-doc-review="rejected" data-doc-id="' + esc(doc.id) + '">Вернуть</button></div>';
+        }
+        var revoke = canManageDocs && doc.status === "issued" ? '<button class="btn btn--sm btn--ghost" type="button" data-doc-revoke="' + esc(doc.id) + '">Отозвать</button>' : "";
+        var owner = doc.ownerName ? '<span class="doc-vault-owner">' + esc(doc.ownerName) + '</span>' : "";
+        var reviewNote = doc.reviewStatus === "reviewed"
+          ? '<p class="doc-vault-caution">Просмотрено редакцией. Это не удостоверяет подлинность внешних подписей или юридическую силу файла.</p>' : "";
+        return '<article class="doc-vault-card"><div class="doc-vault-card__head"><div><span class="kicker">' + esc(doc.type || "Документ") + '</span>' +
+          '<h4>' + esc(doc.title || "Документ") + '</h4></div><span class="status ' + statusClass + '">' + esc(docStatus(doc)) + '</span></div>' +
+          (owner ? '<div class="doc-vault-meta">' + owner + '</div>' : "") +
+          '<div class="doc-vault-meta">' + esc(doc.filename || doc.docNumber || "Файл") + ' · ' + esc(fmtDate(doc.createdAt)) + '</div>' +
+          (doc.expiresAt ? '<p class="doc-vault-meta">Срок действия до: ' + esc(fmtDate(doc.expiresAt)) + '</p>' : "") +
+          '<p class="doc-vault-format">Формат: <b>' + esc(docFormat(doc)) + '</b></p>' +
+          '<p class="doc-vault-meta">Подписание: ' + esc(signerLine(doc)) + '</p>' +
+          '<p class="doc-vault-meta">Целостность файла: ' + esc(doc.integrityStatus === "file_unchanged" ? "совпадает с контрольной суммой" : doc.integrityStatus === "integrity_error" ? "ошибка — файл не открывайте" : doc.integrityStatus || "не проверена") + '</p>' +
+          (doc.docNumber ? '<p class="doc-vault-meta">Номер: ' + esc(doc.docNumber) + '</p>' : "") + reviewNote +
+          '<div class="doc-vault-actions">' + open + revoke + '</div>' + reviewActions +
+          (doc.reviewNote ? '<p class="doc-vault-note">Комментарий: ' + esc(doc.reviewNote) + '</p>' : "") +
+          (doc.revocationReason ? '<p class="doc-vault-note">Основание отзыва: ' + esc(doc.revocationReason) + '</p>' : "") +
+          '</article>';
+      }
+
+      function render() {
+        var q = (searchEl.value || "").trim().toLowerCase();
+        var filteredRequests = requests.filter(function (req) { return requestMatches(req, q); });
+        var filteredDocs = documents.filter(function (doc) { return documentMatches(doc, q); });
+        var waiting = requests.filter(function (req) { return req.status === "pending" || req.status === "in_review"; }).length;
+        summaryEl.innerHTML = '<div class="diag"><div class="diag__row"><span>Документов и вложений</span><b>' + documents.length + '</b></div>' +
+          '<div class="diag__row"><span>Незакрытых запросов</span><b>' + waiting + '</b></div>' +
+          '<div class="diag__row"><span>Права чтения</span><b>' + (canViewDocs ? "есть · docs.view" : "ограничены · только очередь заявок") + '</b></div></div>' +
+          (!canViewDocs ? '<p class="form__note">Для чтения и печати PDF запросите отдельное серверное право docs.view. Одна роль docs.manage этого не заменяет.</p>' : "");
+        requestCountEl.textContent = filteredRequests.length + ' из ' + requests.length;
+        docCountEl.textContent = filteredDocs.length + ' из ' + documents.length;
+        requestListEl.innerHTML = filteredRequests.length ? filteredRequests.map(renderRequest).join("")
+          : '<div class="empty"><h3>Запросов нет</h3><p>Запросы участников и внешних организаций появятся здесь.</p></div>';
+        docListEl.innerHTML = (canViewDocs || canManageDocs) ? (filteredDocs.length ? filteredDocs.map(renderDocument).join("")
+          : '<div class="empty"><h3>' + (canViewDocs ? 'Документов пока нет' : 'PDF на проверке нет') + '</h3><p>' +
+            (canViewDocs ? 'Выданные PDF и личные вложения появятся в банке.' : 'При docs.manage без docs.view показываем только загруженные PDF, ожидающие редакционного решения.') + '</p></div>')
+          : '<div class="empty"><h3>Чтение файлов не разрешено</h3><p>Банк не покажет содержимое без docs.view.</p></div>';
+        bindActions();
+      }
+
+      function runRequestReview(id, status) {
+        var noteEl = $('[data-doc-request-note="' + id + '"]', section);
+        var note = "";
+        if (status === "rejected") {
+          note = window.prompt("Причина отказа или возврата:", "");
+          if (note === null) return;
+          note = note.trim();
+          if (note.length < 5) { if (noteEl) noteEl.textContent = "Нужно основание не короче 5 символов."; return; }
+        }
+        function send() {
+          Store.documentRequestReview(id, status, note).then(function () { load(); }, function (err) {
+            if (!actionError(err, noteEl, send)) return;
+          });
+        }
+        send();
+      }
+
+      function generateForRequest(btn) {
+        var kind = btn.getAttribute("data-doc-request-generate");
+        var requestId = btn.getAttribute("data-request-id") || "";
+        var userId = btn.getAttribute("data-user-id") || "";
+        var cardId = btn.getAttribute("data-card-id") || "";
+        var note = $('[data-doc-request-note="' + requestId + '"]', section);
+        var task = kind === "cert" ? Store.personCertPdf(userId, requestId)
+          : kind === "school" ? Store.schoolGraduationPdf(userId, requestId)
+            : kind === "card" ? Store.cardPdf(cardId, requestId) : null;
+        if (!task) return;
+        btn.disabled = true;
+        if (note) note.textContent = "Формируем и сохраняем PDF в банке…";
+        task.then(function (file) { btn.disabled = false; saveFile(file); load(); }, function (err) {
+          btn.disabled = false;
+          if (!actionError(err, note, function () { generateForRequest(btn); })) return;
+        });
+      }
+
+      function bindActions() {
+        $$('[data-doc-request-start]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () { runRequestReview(btn.getAttribute("data-doc-request-start"), "in_review"); });
+        });
+        $$('[data-doc-request-reject]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () { runRequestReview(btn.getAttribute("data-doc-request-reject"), "rejected"); });
+        });
+        $$('[data-doc-request-generate]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () { generateForRequest(btn); });
+        });
+        $$('[data-doc-upload]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var requestId = btn.getAttribute("data-doc-upload");
+            var request = requests.filter(function (item) { return item.id === requestId; })[0];
+            var fileEl = $('[data-doc-upload-file="' + requestId + '"]', section);
+            var titleEl = $('[data-doc-upload-title="' + requestId + '"]', section);
+            var note = $('[data-doc-request-note="' + requestId + '"]', section);
+            var file = fileEl && fileEl.files && fileEl.files[0];
+            if (!request || !file) { if (note) note.textContent = "Выберите PDF-файл."; return; }
+            if (file.size > 5.2 * 1024 * 1024) { if (note) note.textContent = "PDF должен быть не больше 5,2 МБ."; return; }
+            if (file.type && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name || "")) { if (note) note.textContent = "Выберите PDF. Фото/скан не принимается как официальный PDF-документ."; return; }
+            btn.disabled = true;
+            if (note) note.textContent = "Читаем содержимое файла…";
+            fileToDataUrl(file).then(function (data) {
+              function send() {
+                Store.documentUpload({ userId: request.userId, type: request.type || "other",
+                  title: (titleEl && titleEl.value.trim()) || request.typeLabel || "Документ",
+                  description: request.purpose || "", requestId: request.id, data: data
+                }).then(function () { btn.disabled = false; if (fileEl) fileEl.value = ""; if (note) note.textContent = "PDF в закрытом банке; ожидает проверки редакцией."; load(); }, function (err) {
+                  btn.disabled = false;
+                  if (!actionError(err, note, send)) return;
+                });
+              }
+              send();
+            }, function (err) { btn.disabled = false; if (note) note.textContent = (err && err.message) || "Не удалось прочитать PDF."; });
+          });
+        });
+        $$('[data-doc-review]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-doc-id");
+            var decision = btn.getAttribute("data-doc-review");
+            var note = $('[data-doc-review-note="' + id + '"]', section);
+            var message = note ? note.value.trim() : "";
+            if (decision === "rejected" && message.length < 5) { if (statusEl) statusEl.textContent = "Для возврата укажите замечание не короче 5 символов."; return; }
+            function send() {
+              btn.disabled = true;
+              Store.documentReview(id, decision, message).then(function () { load(); }, function (err) {
+                btn.disabled = false;
+                if (!actionError(err, statusEl, send)) return;
+              });
+            }
+            send();
+          });
+        });
+        $$('[data-doc-revoke]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-doc-revoke");
+            var reason = window.prompt("Основание отзыва:", "");
+            if (reason === null) return;
+            if (reason.trim().length < 5) { statusEl.textContent = "Укажите основание не короче 5 символов."; return; }
+            function send() {
+              Store.documentRevoke(id, reason.trim()).then(function () { load(); }, function (err) {
+                if (!actionError(err, statusEl, send)) return;
+              });
+            }
+            send();
+          });
+        });
+        $$('[data-doc-card-generate]', section).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var cardId = btn.getAttribute("data-doc-card-generate");
+            btn.disabled = true;
+            Store.cardPdf(cardId).then(function (file) { btn.disabled = false; saveFile(file); load(); }, function (err) {
+              btn.disabled = false; statusEl.textContent = (err && err.message) || "PDF карты не сформирован.";
+            });
+          });
+        });
+      }
+
+      function load() {
+        statusEl.textContent = "Обновляем банк…";
+        var result = canManageDocs ? Store.documentRequestQueue() : Store.documentBank();
+        result.then(function (res) {
+          requests = res.requests || [];
+          documents = res.documents || [];
+          statusEl.textContent = "Обновлено. PDF-файлы и фотографии различаются по содержимому; редакционный просмотр внешнего PDF не удостоверяет подпись.";
+          render();
+          var pending = requests.filter(function (req) { return req.status === "pending" || req.status === "in_review"; }).length;
+          setAdminBadges({ documents: pending });
+        }, function (err) {
+          statusEl.textContent = (err && err.message) || "Не удалось загрузить банк документов.";
+          requestListEl.innerHTML = ""; docListEl.innerHTML = "";
+        });
+      }
+
+      var refresh = $('[data-doc-vault-refresh]', section);
+      if (refresh) refresh.addEventListener("click", load);
+      if (searchEl) searchEl.addEventListener("input", render);
+      var extForm = $('[data-doc-external-form]', section);
+      if (extForm) {
+        var userSelect = $('[data-doc-external-user]', extForm);
+        if (Store.usersList) Store.usersList().then(function (res) {
+          var users = res && res.users || [];
+          userSelect.innerHTML = '<option value="">— выберите участника —</option>' + users.map(function (item) {
+            return '<option value="' + esc(item.id) + '">' + esc(item.name || "Участник") + ' · ' + esc(item.email || "") + '</option>';
+          }).join("");
+        }, function () { userSelect.innerHTML = '<option value="">Список недоступен — проверьте право people.view</option>'; });
+        extForm.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var extStatus = $('[data-doc-external-status]', extForm);
+          var payload = {
+            userId: userSelect.value,
+            requesterName: $('[data-doc-external-name]', extForm).value.trim(),
+            requesterEmail: $('[data-doc-external-email]', extForm).value.trim(),
+            type: $('[data-doc-external-type]', extForm).value,
+            purpose: $('[data-doc-external-purpose]', extForm).value.trim(),
+          };
+          function send() {
+            Store.documentRequestExternal(payload).then(function () { extForm.reset(); if (extStatus) extStatus.textContent = "Запрос добавлен в очередь."; load(); }, function (err) {
+              if (!actionError(err, extStatus, send)) return;
+            });
+          }
+          send();
+        });
+      }
+      load();
+    }
+
     function mountPortfolioQueue(host) {
       var old = $("[data-portfolio-queue]");
       if (old) old.remove();
@@ -2277,6 +2634,7 @@
         '<p class="pulse-head__date">' + esc(today) + " · " + esc(user.access || "Пользователь") + "</p></div>" +
         '<div class="pulse-head__actions">' +
         '<button class="btn btn--ghost btn--sm" type="button" data-go-tab="server">Проверить сервер</button>' +
+        '<a class="btn btn--accent btn--sm" href="/editorial-admin">Пульт редакций</a>' +
         '<button class="btn btn--sm" type="button" data-maint-toggle>Режим работ…</button>' +
         "</div></div>" +
         '<div class="overview" data-overview-cards><p class="form__note">Считаем…</p></div>' +
@@ -2290,7 +2648,11 @@
         '<div class="pulse-card" data-activity-card style="margin-top:22px"><div class="pulse-card__head">' +
         '<span class="kicker">Активность набора</span>' +
         '<select data-activity-cohort aria-label="Набор" style="max-width:240px"></select></div>' +
-        '<div data-activity-chart><p class="form__note">Загружаем график…</p></div></div>';
+        '<div data-activity-chart><p class="form__note">Загружаем график…</p></div></div>' +
+        '<div class="pulse-card" data-owner-governance hidden style="margin-top:22px">' +
+        '<div class="pulse-card__head"><span class="kicker" data-owner-governance-title>Управление редакциями</span>' +
+        '<a class="btn btn--accent btn--sm" href="/editorial-admin">Открыть пульт</a></div>' +
+        '<div data-owner-governance-body><p class="form__note">Загружаем состояния редакций…</p></div></div>';
       host.appendChild(section);
 
       var cards = $("[data-overview-cards]", section);
@@ -2298,6 +2660,38 @@
       var auditEl = $("[data-pulse-audit]", section);
       var activityEl = $("[data-activity-chart]", section);
       var activitySel = $("[data-activity-cohort]", section);
+      var governanceCard = $("[data-owner-governance]", section);
+      var governanceBody = $("[data-owner-governance-body]", section);
+      var governanceTitle = $("[data-owner-governance-title]", section);
+      if (governanceCard && hasCap("editorials.appoint") && Store.editorialControlList) {
+        governanceCard.hidden = false;
+        if (Store.can(user, "*")) governanceTitle.textContent = "Пульт владельца · редакции";
+        Store.editorialControlList().then(function (res) {
+          var rows = (res && res.editorials) || [];
+          if (!rows.length) {
+            governanceBody.innerHTML = '<p class="form__note">Редакций пока нет. Создайте первую на странице редакционного управления.</p>';
+            return;
+          }
+          var pending = 0, elections = 0, appeals = 0;
+          rows.forEach(function (ed) {
+            pending += Number(ed.pendingMaterials) || 0;
+            elections += Number(ed.activeElections) || 0;
+            appeals += Number(ed.appeals) || 0;
+          });
+          governanceBody.innerHTML =
+            '<div class="pulse-governance__stats"><div class="pulse-governance__stat"><b>' + rows.length + '</b><span>редакций</span></div>' +
+            '<div class="pulse-governance__stat"><b>' + pending + '</b><span>материалов на согласовании</span></div>' +
+            '<div class="pulse-governance__stat"><b>' + elections + '</b><span>идущих выборов</span></div>' +
+            '<div class="pulse-governance__stat"><b>' + appeals + '</b><span>апелляций по вето</span></div></div>' +
+            '<div class="pulse-audit pulse-governance__list">' + rows.slice(0, 5).map(function (ed) {
+              return '<div class="pulse-audit__row"><b>' + esc(ed.name) + ' · ' + esc(ed.region) + '</b><span>материалы ' +
+                (Number(ed.pendingMaterials) || 0) + ' · выборы ' + (Number(ed.activeElections) || 0) +
+                ' · апелляции ' + (Number(ed.appeals) || 0) + '</span></div>';
+            }).join("") + '</div>';
+        }, function (err) {
+          governanceBody.innerHTML = '<p class="form__note is-error">' + esc((err && err.message) || "Не удалось получить сводку редакций.") + '</p>';
+        });
+      }
 
       function tile(tab, label, value, hint) {
         return '<button class="overview__tile" type="button" data-go-tab="' + tab + '">' +
@@ -2430,7 +2824,7 @@
             });
             if (hasCap("cards.view") || hasCap("cards.issue")) {
               badges.cards = d.cards_pending || 0;
-              rows.push(queueRow("cards", "card", "Заявки на пресс-карту", d.cards_pending || 0, "выдача и проверка"));
+              rows.push(queueRow("cards", "card", "Заявки на пресс-карту", d.cards_pending || 0, "одобрение и передача"));
             }
             if (hasCap("support.answer") || hasCap("mail.use")) {
               badges.support = d.support_open || 0;
@@ -2440,9 +2834,11 @@
               badges.hiring = d.hiring_open || 0;
               rows.push(queueRow("team", "mail", "Заявки на работу", d.hiring_open || 0, "сотрудники"));
             }
-            if (hasCap("hiring.view") || hasCap("school.manage")) {
+            if (hasCap("hiring.view") || hasCap("school.manage") || hasCap("school.teach") || hasCap("school.review")) {
               badges.school = d.school_open || 0;
-              rows.push(queueRow("school", "school", "Заявки в медиашколу", d.school_open || 0, "обучение авторов"));
+              if (hasCap("hiring.view") || hasCap("school.manage")) {
+                rows.push(queueRow("school", "school", "Заявки в медиашколу", d.school_open || 0, "обучение авторов"));
+              }
               if (hasCap("school.manage") || hasCap("school.review")) {
                 rows.push(queueRow("school", "doc", "Работы медиашколы на проверке", d.school_subs_pending || 0,
                   "разбор и баллы — вкладка «Медиашкола»"));
@@ -2747,7 +3143,7 @@
     /* Вкладки: каждая показывает ровно одну панель и поднимает страницу к её началу. */
     var TAB_ICONS = {
       overview: "chart", people: "users", team: "mail", mail: "mail", school: "school", content: "doc",
-      editorials: "map", cards: "card", support: "inbox", site: "settings", server: "shield",
+      documents: "doc", editorials: "map", cards: "card", support: "inbox", site: "settings", server: "shield",
     };
 
     /* Бейджи на вкладках: сколько ждёт решения. Обновляет «Пульт». */
@@ -3275,7 +3671,7 @@
           '<div class="diag__row"><span>Редакция</span><b>' + (founded ? esc(founded.name) : "нет") + "</b></div>" +
           "</div>" +
           (!issued && !pendingCard && Store.can(user, "cards.issue") ? '<button class="btn btn--sm" type="button" data-card-grant style="margin-top:10px">' +
-            "Выдать пресс-карту · " + esc(d.cardNumberNext || "") + "</button>" : "") +
+            "Оформить пресс-карту · " + esc(d.cardNumberNext || "") + "</button>" : "") +
           (lifeCard ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
             '<input class="admin-review__note" type="text" placeholder="Основание решения" data-person-card-note>' +
             (Store.can(user, "cards.extend") ? '<input class="admin-review__points" type="number" min="1" max="24" value="12" data-person-card-months aria-label="Месяцев продления">' +
@@ -3291,10 +3687,10 @@
           '<div class="pcard__section"><span class="kicker">Документы из сайта</span>' +
           '<p class="form__note">Официальные документы проекта, готовятся прямо из панели: ' +
           "справка подтверждает авторство и карту, благодарность — текст за конкретную работу.</p>" +
-          '<div class="row" style="gap:10px;flex-wrap:wrap">' +
-          '<button class="btn btn--sm" type="button" data-person-cert>Справка об авторстве</button>' +
-          '<button class="btn btn--ghost btn--sm" type="button" data-person-thanks>Благодарность…</button>' +
-          "</div>" +
+          (Store.can(user, "docs.manage") ? '<div class="row" style="gap:10px;flex-wrap:wrap">' +
+            '<button class="btn btn--sm" type="button" data-person-cert>Справка об авторстве</button>' +
+            '<button class="btn btn--ghost btn--sm" type="button" data-person-thanks>Благодарность…</button>' +
+            "</div>" : '<p class="form__note">Выпуск PDF доступен сотрудникам с правом docs.manage.</p>') +
           '<p class="form__note" data-person-doc-note></p></div>' +
 
           '<div class="pcard__section"><span class="kicker">Материалы</span>' +
@@ -3432,7 +3828,7 @@
             function sendGrant() {
               grantBtn.disabled = true;
               Store.cardGrant(u.id).then(function (res) {
-                window.alert("Карта выдана: " + res.number);
+                window.alert("Пресс-карта оформлена и активна: " + res.number + ". Фактическую передачу отметьте отдельно в очереди карт.");
                 openCard(u.id);
               }, function (err) {
                 grantBtn.disabled = false;
@@ -3440,7 +3836,7 @@
                   askConfirm(confirmSlot, $("[data-card-note]", cardEl), sendGrant);
                   return;
                 }
-                window.alert((err && err.message) || "Карта не выдалась.");
+                window.alert((err && err.message) || "Не удалось оформить пресс-карту.");
               });
             }
             sendGrant();
@@ -4785,6 +5181,11 @@
     /* --- Медиашкола: заявки и решения -------------------------------------- */
     function mountSchoolAdmin(host) {
       if (!Store.schoolCohorts) return;
+      var canManageSchool = hasCap("school.manage");
+      var canEditCourse = canManageSchool || hasCap("school.teach");
+      var canReviewSchoolWork = hasCap("school.review");
+      var canReadSchoolQueue = canManageSchool || canReviewSchoolWork;
+      var canSeeApplications = hasCap("hiring.view");
       var old = $("[data-school-admin]");
       if (old) old.remove();
 
@@ -4794,16 +5195,14 @@
       section.setAttribute("data-school-admin", "");
       section.innerHTML =
         '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Медиашкола · платформа</span>' +
-        "<h2>Наборы, задания и работы</h2>" +
-        '<p class="sec-head__text">Набор — группа учеников с общими дедлайнами. Приём в набор открыт ' +
-        "только когда вы его откроете: пока он закрыт, сервер не принимает заявки. Задания добавляются " +
-        "по порядку, работы проверяются здесь: групповой разбор видит весь набор, личный — только автор.</p></div></div>" +
+        "<h2>Курсы, календарь, задания и работы</h2>" +
+        '<p class="sec-head__text">Набор — учебная группа. Курс включает уроки, тесты и домашние работы; календарь собирает встречи и дедлайны. ' +
+        "Преподаватели ведут программу, проверяющие разбирают работы, редакция управляет приёмом и зачислением.</p></div></div>" +
         '<div class="panel" style="padding:20px;margin-bottom:22px" data-sch-cohort-panel>' +
         '<p class="form__note">Загружаем наборы…</p></div>' +
         '<div data-sch-zone></div>' +
-        '<div class="panel" style="padding:20px;margin-top:22px"><span class="kicker">Заявки в школу</span>' +
-        '<p class="form__note" data-sch-apps-note>Загружаем…</p>' +
-        '<div data-sch-apps></div></div>';
+        (canSeeApplications ? '<div class="panel" style="padding:20px;margin-top:22px"><span class="kicker">Заявки в школу</span>' +
+          '<p class="form__note" data-sch-apps-note>Загружаем…</p><div data-sch-apps></div></div>' : "");
       host.appendChild(section);
 
       var cohortPanel = $("[data-sch-cohort-panel]", section);
@@ -4819,6 +5218,7 @@
       var quizResults = [];
       var diary = [];
       var students = [];
+      var calendarEvents = [];
       var applications = [];
 
       function cohortById(id) {
@@ -4827,6 +5227,11 @@
 
       function drawCohortPanel() {
         if (!cohorts.length) {
+          if (!canManageSchool) {
+            cohortPanel.innerHTML = '<div class="fill-note fill-note--flat"><b>Учебных наборов пока нет</b>' +
+              '<p>Редакция школы создаёт наборы и открывает приём. Когда вас назначат преподавателем курса, он появится здесь.</p></div>';
+            return;
+          }
           cohortPanel.innerHTML =
             '<div class="pcard__section" style="margin:0"><span class="kicker">Набор 001</span>' +
             "<p>Наборов пока нет. Создайте первый: приём заявок остаётся закрытым, " +
@@ -4842,8 +5247,8 @@
             var name = (nameEl.value || "").trim();
             if (name.length < 3) { if (note) note.textContent = "Название — минимум 3 символа."; return; }
             createBtn.disabled = true;
-            Store.schoolCohortCreate(name).then(function () {
-              currentId = arguments.length ? "" : "";
+            Store.schoolCohortCreate(name).then(function (res) {
+              currentId = res && res.cohort ? res.cohort.id : "";
               return refresh();
             }, function (err) {
               createBtn.disabled = false;
@@ -4860,21 +5265,21 @@
         }).join("");
         cohortPanel.innerHTML =
           '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' + chips +
-          '<input type="text" data-sch-cohort-new placeholder="новый набор" style="max-width:180px">' +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-cohort-create>Создать</button>' +
-          '<span class="form__note" data-sch-cohort-note></span></div>' +
+          (canManageSchool ? '<input type="text" data-sch-cohort-new placeholder="новый набор" style="max-width:180px">' +
+            '<button class="btn btn--ghost btn--sm" type="button" data-sch-cohort-create>Создать</button>' : "") +
+          (canManageSchool ? '<span class="form__note" data-sch-cohort-note></span>' : "") + "</div>" +
           '<div class="row" style="gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center">' +
           "<b>" + esc(c.name) + "</b>" +
           '<span class="status ' + (c.open ? "status--pub" : "status--draft") + '">' +
           (c.open ? "приём открыт" : "приём закрыт") + "</span>" +
           "<span>учеников: " + c.students + " · заданий: " + c.assignments + " · проверено работ: " + c.checked + "</span>" +
-          '<button class="btn btn--sm ' + (c.open ? "btn--ghost" : "btn--accent") + '" type="button" data-sch-toggle>' +
-          (c.open ? "Закрыть приём" : "Открыть приём") + "</button>" +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-csv>Успеваемость (CSV)</button>' +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-invite>Пригласить участников</button>' +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-post>Пост-анонс (ИИ-помощник)</button>' +
-          '<span class="form__note" data-sch-csv-note></span></div>' +
-          '<div data-sch-post-panel></div>';
+          (canManageSchool ? '<button class="btn btn--sm ' + (c.open ? "btn--ghost" : "btn--accent") + '" type="button" data-sch-toggle>' +
+            (c.open ? "Закрыть приём" : "Открыть приём") + "</button>" +
+            '<button class="btn btn--ghost btn--sm" type="button" data-sch-csv>Успеваемость (CSV)</button>' +
+            '<button class="btn btn--ghost btn--sm" type="button" data-sch-invite>Пригласить участников</button>' +
+            '<button class="btn btn--ghost btn--sm" type="button" data-sch-post>Пост-анонс (ИИ-помощник)</button>' +
+            '<span class="form__note" data-sch-csv-note></span>' : "") + "</div>" +
+          (canManageSchool ? '<div data-sch-post-panel></div>' : "");
         $$( "[data-sch-cohort]", cohortPanel).forEach(function (b) {
           b.addEventListener("click", function () {
             currentId = b.getAttribute("data-sch-cohort");
@@ -4883,13 +5288,14 @@
           });
         });
         var newBtn = $("[data-sch-cohort-create]", cohortPanel);
-        newBtn.addEventListener("click", function () {
+        if (newBtn) newBtn.addEventListener("click", function () {
           var nameEl = $("[data-sch-cohort-new]", cohortPanel);
           var note = $("[data-sch-cohort-note]", cohortPanel);
           var name = (nameEl.value || "").trim();
           if (name.length < 3) { if (note) note.textContent = "Название — минимум 3 символа."; return; }
           newBtn.disabled = true;
-          Store.schoolCohortCreate(name).then(function () {
+          Store.schoolCohortCreate(name).then(function (res) {
+            if (res && res.cohort) currentId = res.cohort.id;
             nameEl.value = "";
             newBtn.disabled = false;
             return refresh();
@@ -4898,7 +5304,8 @@
             if (note) note.textContent = (err && err.message) || "Не создалось.";
           });
         });
-        $("[data-sch-toggle]", cohortPanel).addEventListener("click", function () {
+        var toggleBtn = $("[data-sch-toggle]", cohortPanel);
+        if (toggleBtn) toggleBtn.addEventListener("click", function () {
           var note = $("[data-sch-toggle-note]", cohortPanel);
           var willOpen = !c.open;
           if (willOpen && !window.confirm("Открыть приём в набор? Заявки начнут приниматься сервером.")) return;
@@ -5233,11 +5640,16 @@
                 quizResults = (rres && rres.results) || [];
                 return Store.schoolDiary(currentId).then(function (dres) {
                   diary = (dres && dres.events) || [];
-                  return Store.schoolSubQueue(currentId).then(function (sres) {
-                    subs = sres.subs || [];
+                  var queueRequest = canReadSchoolQueue
+                    ? Store.schoolSubQueue(currentId).then(function (sres) { subs = (sres && sres.subs) || []; })
+                    : Promise.resolve();
+                  return queueRequest.then(function () {
                     return Store.schoolCohortStudents(currentId).then(function (stres) {
                       students = (stres && stres.students) || [];
-                      drawZone();
+                      return Store.schoolCalendar(currentId).then(function (cres) {
+                        calendarEvents = (cres && cres.events) || [];
+                        drawZone();
+                      });
                     });
                   });
                 });
@@ -5260,52 +5672,85 @@
           '<input type="text" data-sch-a-due placeholder="дедлайн: 2026-12-01" style="max-width:220px">' +
           '<button class="btn btn--accent btn--sm" type="button" data-sch-a-add>Добавить задание</button>' +
           '<span class="form__note" data-sch-a-note></span></div></div>';
+        if (!canEditCourse) addHtml = "";
 
         var listHtml = assignments.length
           ? '<div class="panel" style="padding:20px;margin-bottom:22px"><span class="kicker">Задания набора</span>' +
-            '<div class="diag">' + assignments.map(function (a, i) {
-              return '<div class="diag__row"><span>' + (i + 1) + ". " + esc(a.title) +
-                (a.dueAt ? " · до " + esc(a.dueAt) : "") + "</span><b>" + esc(a.brief.slice(0, 60)) +
-                (a.brief.length > 60 ? "…" : "") + "</b></div>";
+            '<div class="audit" style="margin-top:10px">' + assignments.map(function (a, i) {
+              return '<div class="pcard__section school-assignment-admin" data-school-assignment="' + esc(a.id) + '" style="margin-top:10px"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">' +
+                '<div><b>' + (i + 1) + ". " + esc(a.title) + '</b>' +
+                (a.dueAt ? '<p class="form__note">Дедлайн: ' + esc(a.dueAt) + "</p>" : '<p class="form__note">Без дедлайна</p>') +
+                '<p style="white-space:pre-wrap">' + esc(a.brief) + "</p></div>" +
+                (canEditCourse ? '<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn btn--ghost btn--sm" type="button" data-sch-a-edit="' + esc(a.id) + '">Изменить</button>' +
+                  '<button class="btn btn--ghost btn--sm" type="button" data-sch-a-delete="' + esc(a.id) + '">Удалить</button></div>' : "") +
+                '</div><div data-sch-a-editor="' + esc(a.id) + '"></div><p class="form__note" data-sch-a-note="' + esc(a.id) + '"></p></div>';
             }).join("") + "</div></div>"
           : '<div class="fill-note fill-note--flat" style="margin-bottom:22px"><b>Заданий пока нет</b>' +
             "<p>Добавьте первое — оно появится у учеников набора в кабинете.</p></div>";
 
+        var eventTypes = { lesson: "Урок", meeting: "Встреча", office_hours: "Вопросы и ответы", announcement: "Объявление", deadline: "Дедлайн" };
+        var editableEvents = calendarEvents.filter(function (event) { return event.source !== "assignment"; });
+        var calendarHtml = '<div class="panel school-cal-admin" style="padding:20px;margin-bottom:22px"><div class="panel__head">' +
+          '<h3>Календарь набора</h3><span class="panel__tag">' + calendarEvents.length + " событий и дедлайнов</span></div>" +
+          '<p class="form__note">Дедлайны заданий попадают в календарь автоматически. Здесь можно добавить урок, встречу редакции, часы вопросов или объявление.</p>' +
+          (canEditCourse ? '<div class="school-cal-admin__form" data-sch-event-form>' +
+          '<input type="hidden" data-sch-event-id value="">' +
+          '<div class="field"><label for="sch-event-title">Название события</label><input id="sch-event-title" type="text" data-sch-event-title maxlength="120" placeholder="Разбор работ в прямом эфире"></div>' +
+          '<div class="field"><label for="sch-event-type">Тип</label><select id="sch-event-type" data-sch-event-type>' +
+          '<option value="lesson">Урок</option><option value="meeting">Встреча</option><option value="office_hours">Вопросы и ответы</option><option value="announcement">Объявление</option></select></div>' +
+          '<div class="field"><label for="sch-event-start">Начало</label><input id="sch-event-start" type="datetime-local" data-sch-event-start></div>' +
+          '<div class="field"><label for="sch-event-end">Окончание · необязательно</label><input id="sch-event-end" type="datetime-local" data-sch-event-end></div>' +
+          '<div class="field"><label for="sch-event-link">Ссылка на встречу · https://</label><input id="sch-event-link" type="url" data-sch-event-link placeholder="https://meet.example/..."></div>' +
+          '<div class="field school-cal-admin__description"><label for="sch-event-description">Описание</label><textarea id="sch-event-description" data-sch-event-description rows="2" maxlength="1500" placeholder="Что подготовить или где задать вопрос"></textarea></div>' +
+          '<div class="row school-cal-admin__actions"><button class="btn btn--accent btn--sm" type="button" data-sch-event-save>Добавить событие</button>' +
+          '<button class="btn btn--ghost btn--sm" type="button" data-sch-event-cancel hidden>Отмена</button><span class="form__note" data-sch-event-note></span></div></div>' : "") +
+          (editableEvents.length
+            ? '<div class="school-cal-admin__list">' + editableEvents.map(function (event) {
+              return '<div class="school-cal-admin__item"><div><b>' + esc(event.title) + '</b><span class="school-cal-admin__meta">' +
+                esc(eventTypes[event.type] || "Событие") + " · " + esc(fmtDate(event.startsAt)) + " · " + esc(fmtTime(event.startsAt)) +
+                (event.endsAt ? "–" + esc(fmtTime(event.endsAt)) : "") + "</span>" +
+                (event.description ? '<p>' + esc(event.description) + "</p>" : "") +
+                (event.link ? '<a href="' + esc(event.link) + '" target="_blank" rel="noopener">Открыть ссылку</a>' : "") +
+                '</div>' + (canEditCourse ? '<div class="school-cal-admin__item-actions"><button class="btn btn--ghost btn--sm" type="button" data-sch-event-edit="' + esc(event.id) + '">Изменить</button>' +
+                  '<button class="btn btn--ghost btn--sm" type="button" data-sch-event-delete="' + esc(event.id) + '">Удалить</button></div>' : "") + "</div>";
+            }).join("") + "</div>"
+            : '<p class="form__note" style="margin-top:12px">Редакционных событий пока нет.</p>') + "</div>";
+
         var pending = subs.filter(function (x) { return x.status === "pending"; });
         var done = subs.filter(function (x) { return x.status !== "pending"; });
         var modulesHtml = '<div class="panel" style="padding:20px;margin-bottom:22px"><div class="row" style="justify-content:space-between">' +
-          '<span class="kicker">Программа набора: модулей ' + modules.length + "</span>" +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-m-add>Добавить модуль</button></div>' +
-          '<p class="form__note">Модуль — короткий материал для учеников: теория, пример разбора и чек-лист. ' +
-          "Чек-лист модуля, привязанного к заданию, виден ученику прямо в карточке задания.</p>" +
-          '<div data-sch-m-editor></div>' +
+          '<span class="kicker">Программа набора: уроков ' + modules.length + "</span>" +
+          (canEditCourse ? '<button class="btn btn--ghost btn--sm" type="button" data-sch-m-add>Добавить урок</button>' : "") + "</div>" +
+          '<p class="form__note">Урок — короткий материал для учеников: теория, пример разбора и чек-лист. ' +
+          "Чек-лист урока, привязанного к заданию, виден ученику прямо в карточке задания.</p>" +
+          (canEditCourse ? '<div data-sch-m-editor></div>' : "") +
           (modules.length
             ? '<div class="audit" style="margin-top:12px">' + modules.map(function (m) {
               var a = assignments.filter(function (x) { return x.id === m.assignmentId; })[0];
               return '<div class="diag__row"><span><b>' + esc(m.title) + "</b>" +
                 (a ? " · к заданию: " + esc(a.title) : " · общий") +
-                (m.checklist ? " · есть чек-лист" : "") + "</span><b>" +
+                (m.checklist ? " · есть чек-лист" : "") + "</span>" + (canEditCourse ? "<b>" +
                 '<button class="btn btn--ghost btn--sm" type="button" data-sch-m-edit="' + esc(m.id) + '">Править</button>' +
-                '<button class="btn btn--ghost btn--sm" type="button" data-sch-m-del="' + esc(m.id) + '">Удалить</button></b></div>';
+                '<button class="btn btn--ghost btn--sm" type="button" data-sch-m-del="' + esc(m.id) + '">Удалить</button></b>' : "") + "</div>";
             }).join("") + "</div>"
-            : '<p class="form__note" style="margin-top:8px">Модулей пока нет — добавьте первый перед заданием.</p>') +
+            : '<p class="form__note" style="margin-top:8px">' + (canEditCourse ? "Уроков пока нет — добавьте первый перед заданием." : "В этом наборе пока нет учебных материалов.") + "</p>") +
           "</div>";
         var quizzesHtml = '<div class="panel" style="padding:20px;margin-bottom:22px"><div class="row" style="justify-content:space-between">' +
           '<span class="kicker">Тесты набора: ' + quizzes.length + "</span>" +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-q-add>Создать тест</button></div>' +
+          (canEditCourse ? '<button class="btn btn--ghost btn--sm" type="button" data-sch-q-add>Создать тест</button>' : "") + "</div>" +
           '<p class="form__note">Тест проверяется автоматически: ученик сразу видит процент, зачёт и пояснение к каждому вопросу. ' +
           "Баллы начисляются за первый зачёт; пересдавать можно.</p>" +
-          '<div data-sch-q-editor></div>' +
+          (canEditCourse ? '<div data-sch-q-editor></div>' : "") +
           (quizzes.length
             ? '<div class="audit" style="margin-top:12px">' + quizzes.map(function (q) {
               var a = assignments.filter(function (x) { return x.id === q.assignmentId; })[0];
               var passed = quizResults.filter(function (r) { return r.quizId === q.id && r.passed; }).length;
               return '<div class="diag__row"><span><b>' + esc(q.title) + "</b> · вопросов: " + q.questions.length +
                 (a ? " · к заданию: " + esc(a.title) : " · общий") + " · зачёт с " + q.passScore + "% · " + q.points + " б.</span><b>" +
-                passed + " зачёт(ов) " +
-                '<button class="btn btn--ghost btn--sm" type="button" data-sch-q-del="' + esc(q.id) + '">Удалить</button></b></div>';
+                passed + " зачёт(ов) " + (canEditCourse ?
+                '<button class="btn btn--ghost btn--sm" type="button" data-sch-q-del="' + esc(q.id) + '">Удалить</button>' : "") + "</b></div>";
             }).join("") + "</div>"
-            : '<p class="form__note" style="margin-top:8px">Тестов пока нет — добавьте короткий проверочный.</p>') +
+            : '<p class="form__note" style="margin-top:8px">' + (canEditCourse ? "Тестов пока нет — добавьте короткий проверочный." : "В наборе пока нет тестов.") + "</p>") +
           (quizResults.length
             ? '<div class="audit" style="margin-top:14px"><span class="kicker">Последние попытки</span><div class="diag">' +
               quizResults.slice(0, 8).map(function (r) {
@@ -5324,10 +5769,11 @@
               var doneAll = st.total > 0 && st.accepted >= st.total;
               return '<div class="diag__row"><span><b>' + esc(st.name) + "</b> · " + esc(st.email) +
                 (st.direction ? " · " + esc(st.direction) : "") + " · задания: " + st.accepted + "/" + st.total +
+                (st.modulesTotal ? " · уроки: " + st.modulesDone + "/" + st.modulesTotal : "") +
                 " · баллы: " + st.points + "</span><b>" +
                 (doneAll
-                  ? '<span class="status status--pub">курс пройден</span> ' +
-                    '<button class="btn btn--accent btn--sm" type="button" data-sch-grad="' + esc(st.userId) + '">Справка о курсе</button>'
+                  ? '<span class="status status--pub">задания пройдены</span> ' + (canManageSchool ?
+                    '<button class="btn btn--accent btn--sm" type="button" data-sch-grad="' + esc(st.userId) + '">Справка о курсе</button>' : "")
                   : '<span class="status status--draft">в процессе</span>') + "</b></div>";
             }).join("") + "</div></div>"
           : '<div class="fill-note fill-note--flat" style="margin-bottom:22px"><b>Учеников в наборе пока нет</b>' +
@@ -5341,44 +5787,122 @@
                 "\">" + esc(e.text) + "</b></div>";
             }).join("") + "</div></div>"
           : "";
-        var queueHtml = '<div class="panel" style="padding:20px"><div class="row" style="justify-content:space-between">' +
-          '<span class="kicker">Работы на проверке: ' + pending.length + "</span>" +
-          '<button class="btn btn--ghost btn--sm" type="button" data-sch-refresh>Обновить</button></div>' +
-          (pending.length
-            ? pending.map(function (x) {
-              return '<div class="pcard__section" style="margin-top:14px"><div class="row" style="justify-content:space-between">' +
-                "<b>" + esc(x.userName) + " · " + esc((assignments.filter(function (a) { return a.id === x.assignmentId; })[0] || {}).title || "задание") +
-                (x.attempt > 1 ? " · попытка " + x.attempt : "") + "</b>" +
-                '<span class="form__note">' + esc(fmtDate(x.createdAt)) + "</span></div>" +
-                '<p style="white-space:pre-wrap">' + esc(x.text) + "</p>" +
-                (x.aiNote ? '<p class="form__note">Использование ИИ: ' + esc(x.aiNote) + "</p>" : "") +
-                '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
-                '<input type="number" data-sch-points placeholder="баллы" min="0" max="50" style="max-width:90px" value="10">' +
-                '<input type="text" data-sch-gnote placeholder="групповой разбор (увидят все)" style="max-width:300px">' +
-                '<input type="text" data-sch-pnote placeholder="лично автору" style="max-width:240px">' +
-                '<label class="chip-sm"><input type="checkbox" data-sch-aicheck> <span>ИИ проверен</span></label>' +
-                '<button class="btn btn--accent btn--sm" type="button" data-sch-accept="' + x.id + '">Принять</button>' +
-                '<button class="btn btn--ghost btn--sm" type="button" data-sch-return="' + x.id + '">Вернуть</button>' +
-                '<button class="btn btn--ghost btn--sm" type="button" data-sch-remind="' + x.id + '">Напомнить</button>' +
-                "</div><p class=\"form__note\" data-sch-review-note=\"" + x.id + "\"></p></div>";
-            }).join("")
-            : '<p class="form__note">Новых работ нет — всё проверено.</p>') +
-          (done.length
-            ? '<div class="audit" style="margin-top:16px"><span class="kicker">Проверено: ' + done.length + "</span>" +
-              '<div class="diag">' + done.slice(0, 12).map(function (x) {
-                return '<div class="diag__row"><span>' + esc(x.userName) + " · " +
-                  esc((assignments.filter(function (a) { return a.id === x.assignmentId; })[0] || {}).title || "") +
-                  "</span><b>" + (x.status === "accepted" ? "принято · " + x.points + " б." : "возвращено") +
-                  (x.aiChecked ? " · ИИ проверен" : "") + "</b></div>";
-              }).join("") + "</div></div>"
-            : "") +
-          "</div>";
-        zone.innerHTML = addHtml + listHtml + modulesHtml + quizzesHtml + studentsHtml + diaryHtml + queueHtml;
+        var queueHtml = canReadSchoolQueue
+          ? '<div class="panel" style="padding:20px"><div class="row" style="justify-content:space-between">' +
+            '<span class="kicker">Работы в очереди: ' + pending.length + "</span>" +
+            '<button class="btn btn--ghost btn--sm" type="button" data-sch-refresh>Обновить</button></div>' +
+            (pending.length
+              ? pending.map(function (x) {
+                var reviewControls = canReviewSchoolWork
+                  ? '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+                    '<input type="number" data-sch-points placeholder="баллы" min="0" max="50" style="max-width:90px" value="10">' +
+                    '<input type="text" data-sch-gnote placeholder="групповой разбор (увидят все)" style="max-width:300px">' +
+                    '<input type="text" data-sch-pnote placeholder="лично автору" style="max-width:240px">' +
+                    '<label class="chip-sm"><input type="checkbox" data-sch-aicheck> <span>ИИ проверен</span></label>' +
+                    '<button class="btn btn--accent btn--sm" type="button" data-sch-accept="' + x.id + '">Принять</button>' +
+                    '<button class="btn btn--ghost btn--sm" type="button" data-sch-return="' + x.id + '">Вернуть</button>' +
+                    '<button class="btn btn--ghost btn--sm" type="button" data-sch-remind="' + x.id + '">Напомнить</button>' +
+                    "</div><p class=\"form__note\" data-sch-review-note=\"" + x.id + "\"></p>"
+                  : '<p class="form__note">Только просмотр: решение по работе доступно роли «Проверяющий».</p>';
+                return '<div class="pcard__section" style="margin-top:14px"><div class="row" style="justify-content:space-between">' +
+                  "<b>" + esc(x.userName) + " · " + esc((assignments.filter(function (a) { return a.id === x.assignmentId; })[0] || {}).title || "задание") +
+                  (x.attempt > 1 ? " · попытка " + x.attempt : "") + "</b>" +
+                  '<span class="form__note">' + esc(fmtDate(x.createdAt)) + "</span></div>" +
+                  '<p style="white-space:pre-wrap">' + esc(x.text) + "</p>" +
+                  (x.aiNote ? '<p class="form__note">Использование ИИ: ' + esc(x.aiNote) + "</p>" : "") +
+                  reviewControls + "</div>";
+              }).join("")
+              : '<p class="form__note">Новых работ нет — всё проверено.</p>') +
+            (done.length
+              ? '<div class="audit" style="margin-top:16px"><span class="kicker">Проверено: ' + done.length + "</span>" +
+                '<div class="diag">' + done.slice(0, 12).map(function (x) {
+                  return '<div class="diag__row"><span>' + esc(x.userName) + " · " +
+                    esc((assignments.filter(function (a) { return a.id === x.assignmentId; })[0] || {}).title || "") +
+                    "</span><b>" + (x.status === "accepted" ? "принято · " + x.points + " б." : "возвращено") +
+                    (x.aiChecked ? " · ИИ проверен" : "") + "</b></div>";
+                }).join("") + "</div></div>"
+              : "") +
+            "</div>"
+          : "";
+        zone.innerHTML = addHtml + listHtml + calendarHtml + modulesHtml + quizzesHtml + studentsHtml + diaryHtml + queueHtml;
         bindModules();
         bindQuizzes();
 
+        var eventForm = $("[data-sch-event-form]", zone);
+        if (eventForm) {
+        var eventSave = $("[data-sch-event-save]", eventForm);
+        var eventCancel = $("[data-sch-event-cancel]", eventForm);
+        var eventNote = $("[data-sch-event-note]", eventForm);
+        function resetEventEditor() {
+          $("[data-sch-event-id]", eventForm).value = "";
+          $("[data-sch-event-title]", eventForm).value = "";
+          $("[data-sch-event-type]", eventForm).value = "meeting";
+          $("[data-sch-event-start]", eventForm).value = "";
+          $("[data-sch-event-end]", eventForm).value = "";
+          $("[data-sch-event-link]", eventForm).value = "";
+          $("[data-sch-event-description]", eventForm).value = "";
+          eventSave.textContent = "Добавить событие";
+          eventCancel.hidden = true;
+          if (eventNote) eventNote.textContent = "";
+        }
+        function eventFields() {
+          return {
+            type: $("[data-sch-event-type]", eventForm).value,
+            title: ($("[data-sch-event-title]", eventForm).value || "").trim(),
+            startsAt: $("[data-sch-event-start]", eventForm).value,
+            endsAt: $("[data-sch-event-end]", eventForm).value,
+            link: ($("[data-sch-event-link]", eventForm).value || "").trim(),
+            description: ($("[data-sch-event-description]", eventForm).value || "").trim(),
+          };
+        }
+        eventSave.addEventListener("click", function () {
+          var fields = eventFields();
+          var id = $("[data-sch-event-id]", eventForm).value || "";
+          if (fields.title.length < 4) { if (eventNote) eventNote.textContent = "Название — минимум 4 символа."; return; }
+          if (!fields.startsAt) { if (eventNote) eventNote.textContent = "Укажите дату и время начала."; return; }
+          eventSave.disabled = true;
+          if (eventNote) eventNote.textContent = "Сохраняем…";
+          var request = id ? Store.schoolEventSet(id, fields) : Store.schoolEventAdd(currentId, fields);
+          request.then(function () {
+            return loadZone();
+          }, function (err) {
+            eventSave.disabled = false;
+            if (eventNote) eventNote.textContent = (err && err.message) || "Событие не сохранилось.";
+          });
+        });
+        if (eventCancel) eventCancel.addEventListener("click", resetEventEditor);
+        $$("[data-sch-event-edit]", zone).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var event = editableEvents.filter(function (item) { return item.id === btn.getAttribute("data-sch-event-edit"); })[0];
+            if (!event) return;
+            $("[data-sch-event-id]", eventForm).value = event.id;
+            $("[data-sch-event-title]", eventForm).value = event.title || "";
+            $("[data-sch-event-type]", eventForm).value = event.type || "meeting";
+            $("[data-sch-event-start]", eventForm).value = event.startsAt || "";
+            $("[data-sch-event-end]", eventForm).value = event.endsAt || "";
+            $("[data-sch-event-link]", eventForm).value = event.link || "";
+            $("[data-sch-event-description]", eventForm).value = event.description || "";
+            eventSave.textContent = "Сохранить изменения";
+            eventCancel.hidden = false;
+            if (eventNote) eventNote.textContent = "Редактируете событие: " + event.title;
+            eventForm.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+        });
+        $$("[data-sch-event-delete]", zone).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-sch-event-delete");
+            if (!window.confirm("Удалить событие из календаря?")) return;
+            btn.disabled = true;
+            Store.schoolEventDelete(id).then(loadZone, function (err) {
+              btn.disabled = false;
+              if (eventNote) eventNote.textContent = (err && err.message) || "Событие не удалилось.";
+            });
+          });
+        });
+        }
+
         var addBtn = $("[data-sch-a-add]", zone);
-        addBtn.addEventListener("click", function () {
+        if (addBtn) addBtn.addEventListener("click", function () {
           var titleEl = $("[data-sch-a-title]", zone);
           var briefEl = $("[data-sch-a-brief]", zone);
           var dueEl = $("[data-sch-a-due]", zone);
@@ -5394,6 +5918,50 @@
           }, function (err) {
             addBtn.disabled = false;
             if (note) note.textContent = (err && err.message) || "Не добавилось.";
+          });
+        });
+        $$("[data-sch-a-edit]", zone).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-sch-a-edit");
+            var assignment = assignments.filter(function (a) { return a.id === id; })[0];
+            var row = btn.closest("[data-school-assignment]");
+            var editor = row && $("[data-sch-a-editor]", row);
+            if (!assignment || !editor) return;
+            editor.innerHTML = '<div class="pcard__section" style="margin-top:10px"><div class="field"><label>Название задания</label>' +
+              '<input type="text" data-sch-a-edit-title maxlength="120" value="' + esc(assignment.title) + '"></div>' +
+              '<div class="field" style="margin-top:8px"><label>Описание</label><textarea data-sch-a-edit-brief rows="4" maxlength="4000">' +
+              esc(assignment.brief) + '</textarea></div><div class="field" style="margin-top:8px"><label>Дедлайн</label>' +
+              '<input type="date" data-sch-a-edit-due value="' + esc(assignment.dueAt || "") + '"></div>' +
+              '<div class="row" style="gap:8px;margin-top:8px"><button class="btn btn--accent btn--sm" type="button" data-sch-a-save>Сохранить задание</button>' +
+              '<button class="btn btn--ghost btn--sm" type="button" data-sch-a-cancel>Отмена</button><span class="form__note" data-sch-a-edit-note></span></div></div>';
+            $("[data-sch-a-cancel]", editor).addEventListener("click", function () { editor.innerHTML = ""; });
+            $("[data-sch-a-save]", editor).addEventListener("click", function (event) {
+              var saveButton = event.currentTarget;
+              var title = ($("[data-sch-a-edit-title]", editor).value || "").trim();
+              var brief = ($("[data-sch-a-edit-brief]", editor).value || "").trim();
+              var dueAt = ($("[data-sch-a-edit-due]", editor).value || "").trim();
+              var note = $("[data-sch-a-edit-note]", editor);
+              if (title.length < 4) { if (note) note.textContent = "Название — минимум 4 символа."; return; }
+              if (brief.length < 20) { if (note) note.textContent = "Описание — минимум 20 символов."; return; }
+              saveButton.disabled = true;
+              Store.schoolAssignmentSet(id, { title: title, brief: brief, dueAt: dueAt }).then(loadZone, function (err) {
+                saveButton.disabled = false;
+                if (note) note.textContent = (err && err.message) || "Задание не сохранилось.";
+              });
+            });
+          });
+        });
+        $$("[data-sch-a-delete]", zone).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-sch-a-delete");
+            var row = btn.closest("[data-school-assignment]");
+            var note = row && $("[data-sch-a-note]", row);
+            if (!window.confirm("Удалить задание? У задания с работами, уроками или тестами удаление будет заблокировано.")) return;
+            btn.disabled = true;
+            Store.schoolAssignmentDelete(id).then(loadZone, function (err) {
+              btn.disabled = false;
+              if (note) note.textContent = (err && err.message) || "Задание не удалилось.";
+            });
           });
         });
 
@@ -5476,6 +6044,7 @@
       }
 
       function drawApps() {
+        if (!canSeeApplications || !appsEl || !appsNote) return;
         var pending = applications.filter(function (a) { return a.status === "pending"; });
         var accepted = applications.filter(function (a) { return a.status === "accepted"; });
         appsNote.textContent = "Новых заявок: " + pending.length +
@@ -5662,8 +6231,8 @@
       section.innerHTML =
         '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Поддержка</span>' +
         "<h2>Обращения авторов</h2>" +
-        '<p class="sec-head__text">Ответ уходит автору письмом — если почта настроена. ' +
-        "Если нет, ответ сохраняется здесь, и его можно переслать вручную.</p></div></div>" +
+        '<p class="sec-head__text">Ответ отправляется через почтовый сервер, если почта настроена. ' +
+        "Если сервер не подтвердил отправку, ответ сохраняется здесь — его можно переслать вручную.</p></div></div>" +
         '<div data-support-admin-list><p class="form__note">Загружаем…</p></div>';
       host.appendChild(section);
 
@@ -5680,7 +6249,7 @@
             esc(t.name) + " · " + esc(t.topic) + "</b><span>" + esc(fmtDate(t.createdAt)) +
             "</span></div>" +
             '<div class="editorial-card__meta">' + esc(t.email) + " · № " +
-            esc(t.id.replace("sp_", "").toUpperCase()) + (t.mailed ? " · письмо ушло" : "") +
+            esc(t.id.replace("sp_", "").toUpperCase()) + (t.mailed ? " · уведомление принято почтовым сервером" : "") +
             "</div><p>" + esc(t.message) + "</p>" +
             '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
             '<input class="confirm-input" style="flex:1;min-width:220px" type="text" ' +
@@ -5702,7 +6271,7 @@
             Store.supportClose(id, answer).then(function (res) {
               b.disabled = false;
               if (!res.mailed) {
-                window.alert("Ответ сохранён. Почта не настроена, поэтому письмо не ушло — " +
+                window.alert("Ответ сохранён, но почтовый сервер не подтвердил отправку — " +
                   "перешлите ответ вручную на адрес автора.");
               }
               return Store.supportQueue();
@@ -5730,7 +6299,8 @@
         '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Редакции</span>' +
         "<h2>Заявки в редакции регионов</h2>" +
         '<p class="sec-head__text">Основатель решает сам. Если решения нет семь дней, заявка ' +
-        "попадает сюда: центральная комиссия принимает или отказывает с основанием.</p></div></div>" +
+        "попадает сюда: центральная комиссия принимает или отказывает с основанием.</p>" +
+        '<a class="btn btn--accent btn--sm" href="/editorial-admin">Открыть отдельное рабочее пространство редакций</a></div></div>' +
         '<div class="panel"><div data-confirm-slot style="display:none"></div>' +
         '<p class="form__note" data-editorial-admin-status></p></div>' +
         '<div data-editorial-admin-list><p class="form__note">Загружаем…</p></div>';
@@ -5929,8 +6499,7 @@
       section.innerHTML =
         '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Пресс-карты</span>' +
         "<h2>Заявки на карту автора</h2>" +
-        '<p class="sec-head__text">Автор подаёт заявку из кабинета и сразу выбирает, как получить ' +
-        "карту: лично в Москве или почтой. Выдача присваивает номер, автор видит его у себя.</p></div></div>" +
+        '<p class="sec-head__text">Автор подаёт заявку и выбирает способ получения. Одобрение присваивает номер и запускает срок действия; фактическое личное вручение или почтовую отправку редакция фиксирует отдельным действием.</p></div></div>' +
         '<div class="panel"><div class="row" style="align-items:flex-end">' +
         '<div data-confirm-slot style="display:none"></div>' +
         '<button class="btn btn--sm" type="button" data-card-load>Показать заявки</button></div>' +
@@ -5941,7 +6510,18 @@
       var listEl = $("[data-card-list]", section);
       var slotEl = $("[data-confirm-slot]", section);
 
+      function todayDateInput() {
+        var d = new Date();
+        var month = String(d.getMonth() + 1).padStart(2, "0");
+        var day = String(d.getDate()).padStart(2, "0");
+        return d.getFullYear() + "-" + month + "-" + day;
+      }
+
       function row(card) {
+        var postal = !!(card.delivery && card.delivery.method === "post");
+        var handoverRecorded = !!card.handedOverAt;
+        var dispatchRecorded = !!(card.dispatch && card.dispatch.sentAt);
+        var canDownloadAct = postal ? dispatchRecorded : handoverRecorded;
         var posts = (card.posts || [])
           .map(function (p) {
             return "№ " + String(p.number || 0).padStart(4, "0") + " " + p.title;
@@ -5961,10 +6541,11 @@
           (card.status === "pending" && hasCap("cards.issue")
             ? '<div class="admin-review__actions">' +
               '<input class="admin-review__note" type="text" placeholder="Комментарий автору (для отказа — обязательно)" data-card-note="' + esc(card.id) + '">' +
-              '<button class="btn btn--sm" type="button" data-card-approve="' + esc(card.id) + '">Выдать карту</button>' +
+              '<button class="btn btn--sm" type="button" data-card-approve="' + esc(card.id) + '">Одобрить заявку</button>' +
               '<button class="btn btn--sm btn--ghost" type="button" data-card-reject="' + esc(card.id) + '">Вернуть</button>' +
               "</div>"
-            : (card.status === "issued" || card.status === "expired") && (hasCap("cards.extend") || hasCap("cards.revoke"))
+            : (card.status === "issued" || card.status === "expired") &&
+                (hasCap("cards.issue") || hasCap("cards.extend") || hasCap("cards.revoke"))
               ? '<div class="admin-review__actions">' +
                 '<input class="admin-review__note" type="text" placeholder="Основание решения" data-card-life-note="' + esc(card.id) + '">' +
                 (hasCap("cards.extend")
@@ -5974,12 +6555,19 @@
                 (hasCap("cards.revoke")
                   ? '<button class="btn btn--sm btn--ghost" type="button" data-card-revoke="' + esc(card.id) + '">Отозвать</button>'
                   : "") +
-                (card.status === "issued" && hasCap("cards.issue") && (!card.delivery || card.delivery.method === "post")
-                  ? '<button class="btn btn--sm btn--ghost" type="button" data-card-dispatch="' + esc(card.id) + '">Отметить отправку</button>'
+                (card.status === "issued" && hasCap("cards.issue") && postal
+                  ? '<button class="btn btn--sm btn--ghost" type="button" data-card-dispatch="' + esc(card.id) + '" data-card-dispatch-tracking="' +
+                    esc(card.dispatch && card.dispatch.tracking || "") + '">' +
+                    (dispatchRecorded ? "Обновить трек-номер" : "Отметить передачу почте") + '</button>'
                   : "") +
-                (card.status === "issued" && card.number && card.verifyCode
-                  ? '<a class="btn btn--sm btn--ghost" href="' + esc(cardPrintUrl(card)) + '" target="_blank" rel="noopener">Печать</a>' +
-                    '<button class="btn btn--sm" type="button" data-card-pdf="' + esc(card.id) + '">Скачать PDF</button>'
+                (card.status === "issued" && hasCap("cards.issue") && !postal && !handoverRecorded
+                  ? '<input class="admin-review__note" type="date" value="' + esc(todayDateInput()) + '" data-card-handover-date="' + esc(card.id) + '" aria-label="Дата фактического вручения">' +
+                    '<input class="admin-review__note" type="text" value="' + esc(card.issuePlace || "Москва, редакция") + '" data-card-handover-place="' + esc(card.id) + '" aria-label="Место фактического вручения">' +
+                    '<button class="btn btn--sm btn--ghost" type="button" data-card-handover="' + esc(card.id) + '">Отметить личное вручение</button>'
+                  : "") +
+                (card.status === "issued" && hasCap("cards.issue") && card.number && card.verifyCode
+                  ? '<button class="btn btn--sm btn--ghost" type="button" data-card-pdf="' + esc(card.id) + '">Печать карты (PDF)</button>' +
+                    (canDownloadAct ? '<button class="btn btn--sm" type="button" data-card-act="' + esc(card.id) + '">Скачать акт передачи (PDF)</button>' : "")
                   : "") +
                 "</div>"
               : "") +
@@ -5988,29 +6576,36 @@
       }
 
       function deliveryHtml(card) {
-        var d = card.delivery;
-        if (!d) {
-          return '<p class="admin-review__meta">Способ получения не указан — заявка старая, ' +
-            "договоритесь с автором вручную.</p>";
-        }
-        var head = d.method === "post" ? "Почтой России" : "Лично в Москве";
+        var d = card.delivery || {};
+        var postal = d.method === "post";
         var lines = [
-          "<b>Как получить:</b> " + esc(head),
-          "<b>Фамилия и имя:</b> " + esc(d.fullName || ""),
-          "<b>Телефон:</b> " + esc(d.phone || ""),
+          "<b>Как получить:</b> " + esc(postal ? "Почтой России" : d.method === "personal" ? "Лично в Москве" : "не указано"),
         ];
-        if (d.method === "post") {
-          lines.push("<b>Индекс:</b> " + esc(d.index || ""));
-          lines.push("<b>Адрес:</b> " + esc(d.address || ""));
+        if (d.fullName) lines.push("<b>Получатель:</b> " + esc(d.fullName));
+        if (d.phone) lines.push("<b>Телефон:</b> " + esc(d.phone));
+        if (postal) {
+          if (d.index) lines.push("<b>Индекс:</b> " + esc(d.index));
+          if (d.address) lines.push("<b>Адрес:</b> " + esc(d.address));
         }
-        if (card.issuedAt) lines.push("<b>Выдана:</b> " + esc(fmtDate(card.issuedAt)));
+        var approvedAt = card.approvedAt || card.issuedAt;
+        if (approvedAt) lines.push("<b>Заявка одобрена:</b> " + esc(fmtDate(approvedAt)));
         if (card.validUntil) lines.push("<b>Действует до:</b> " + esc(fmtDate(card.validUntil)));
-        if (card.revokedAt) lines.push("<b>Отозвана:</b> " + esc(fmtDate(card.revokedAt)));
-        if (card.issuePlace) lines.push("<b>Где:</b> " + esc(card.issuePlace));
-        if (card.dispatch && (card.dispatch.tracking || card.dispatch.sentAt)) {
-          lines.push("<b>Отправлена:</b> " + esc(fmtDate(card.dispatch.sentAt)) +
-            (card.dispatch.tracking ? " · трек " + esc(card.dispatch.tracking) : ""));
+        if (card.issuePlace) lines.push("<b>Согласованное место получения:</b> " + esc(card.issuePlace));
+        if (postal) {
+          if (card.dispatch && card.dispatch.sentAt) {
+            lines.push("<b>Передана почте:</b> " + esc(fmtDate(card.dispatch.sentAt)) +
+              (card.dispatch.tracking ? " · трек " + esc(card.dispatch.tracking) : ""));
+          } else {
+            lines.push("<b>Отправка:</b> ещё не отмечена редакцией" +
+              (card.dispatch && card.dispatch.tracking ? " · трек " + esc(card.dispatch.tracking) : ""));
+          }
+        } else if (card.handedOverAt) {
+          lines.push("<b>Фактически передана:</b> " + esc(fmtDate(card.handedOverAt)) +
+            (card.handedOverPlace ? " · " + esc(card.handedOverPlace) : ""));
+        } else if (approvedAt) {
+          lines.push("<b>Фактическое вручение:</b> ещё не отмечено редакцией");
         }
+        if (card.revokedAt) lines.push("<b>Отозвана:</b> " + esc(fmtDate(card.revokedAt)));
         return '<div class="pcard__list" style="margin:10px 0">' + lines.map(function (l) {
           return '<div class="pcard__line"><span>' + l + "</span><span></span><span></span></div>";
         }).join("") + "</div>";
@@ -6045,13 +6640,16 @@
               var place = "";
               var tracking = "";
               if (approve) {
+                var selectedCard = list.filter(function (item) { return item.id === id; })[0] || {};
+                var postal = selectedCard.delivery && selectedCard.delivery.method === "post";
                 place = window.prompt(
-                  "Где и когда выдали карту? Например: Москва, редакция, 12 ноября, 18:00 " +
-                  "или «Отправлено почтой, трек 1234»:",
-                  "Москва, лично из рук в руки"
+                  "Место, согласованное для получения карты (не дата и не отметка о фактическом вручении).",
+                  postal ? "Почта России" : "Москва, редакция"
                 );
                 if (place === null) return;
-                tracking = window.prompt("Трек-номер почты (если отправляли письмом). Можно пропустить:", "") || "";
+                if (postal) {
+                  tracking = window.prompt("Трек-номер (само наличие трека не отмечает фактическую отправку).", "") || "";
+                }
               }
               function sendReview() {
                 btn.disabled = true;
@@ -6078,18 +6676,60 @@
               downloadCardPdf(btn.getAttribute("data-card-pdf"), btn, statusEl);
             });
           });
+          $$("[data-card-act]", listEl).forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              downloadCardAct(btn.getAttribute("data-card-act"), btn, statusEl);
+            });
+          });
           $$("[data-card-dispatch]", listEl).forEach(function (btn) {
             btn.addEventListener("click", function () {
               var id = btn.getAttribute("data-card-dispatch");
-              var tracking = window.prompt("Трек-номер почты (можно оставить пустым):", "");
+              var trackingValue = btn.getAttribute("data-card-dispatch-tracking") || "";
+              var tracking = window.prompt(
+                "Подтвердите, что карту уже передали почтовому оператору. Укажите трек-номер (можно оставить пустым):",
+                trackingValue
+              );
               if (tracking === null) return;
+              if (!window.confirm("Сохранить отметку о фактической передаче карты почте сегодня?")) return;
               btn.disabled = true;
               Store.cardDispatch(id, tracking.trim()).then(function () {
                 btn.disabled = false;
                 load();
               }, function (err) {
                 btn.disabled = false;
-                statusEl.textContent = (err && err.message) || "Не удалось сохранить отметку об отправке.";
+                statusEl.textContent = (err && err.message) || "Не удалось сохранить дату отправки.";
+              });
+            });
+          });
+          $$("[data-card-handover]", listEl).forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var id = btn.getAttribute("data-card-handover");
+              var dateEl = $('[data-card-handover-date="' + id + '"]', listEl);
+              var placeEl = $('[data-card-handover-place="' + id + '"]', listEl);
+              var handoverDate = dateEl ? dateEl.value : "";
+              var handoverPlace = placeEl ? placeEl.value.trim() : "";
+              if (!handoverDate) {
+                statusEl.textContent = "Укажите дату, когда карту действительно передали автору.";
+                if (dateEl) dateEl.focus();
+                return;
+              }
+              if (!handoverPlace) {
+                statusEl.textContent = "Укажите место фактической передачи карты.";
+                if (placeEl) placeEl.focus();
+                return;
+              }
+              if (!window.confirm("Подтвердите, что карта уже фактически вручена автору. Сохранить эту дату и место?")) return;
+              btn.disabled = true;
+              Store.cardHandover(id, handoverDate, handoverPlace).then(function (res) {
+                btn.disabled = false;
+                if (!res || !res.ok) {
+                  statusEl.textContent = (res && res.error) || "Не удалось сохранить дату вручения.";
+                  return;
+                }
+                load();
+              }, function (err) {
+                btn.disabled = false;
+                statusEl.textContent = (err && err.message) || "Не удалось сохранить дату вручения.";
               });
             });
           });
@@ -6147,7 +6787,7 @@
       { n: MAP.regions.length, l: "регионов на карте" },
       { n: all.length, l: "материалов в ленте" },
       { n: (SC.docs || []).length, l: "документов проекта" },
-      { n: settings.card.minPosts, l: "публикаций до пресс-карты" },
+      { n: settings.card.minPosts, l: "публикаций для заявки на пресс-карту" },
     ];
     return (
       '<section class="section--tight wrap presscard-wrap">' +
@@ -6165,8 +6805,8 @@
       '<div class="presscard__row">' +
       "<span><b>Основан</b>" + esc(String(SC.brand.year || 2026)) + "</span>" +
       "<span><b>Выдаёт</b>" + esc(settings.org.center || settings.org.name) + "</span>" +
-      "<span><b>Пресс-карта автора</b>после " + esc(String(settings.card.minPosts)) +
-      " публикаций</span>" +
+      "<span><b>Заявка автора</b>после " + esc(String(settings.card.minPosts)) +
+      " опубликованных материалов</span>" +
       "<span><b>Регион запуска</b>" + esc(SC.brand.launchRegionName || settings.org.city || "—") + "</span>" +
       "</div>" +
       "</div>" +
@@ -6177,7 +6817,7 @@
       }).join("") +
       "</div>" +
       '<div class="presscard__actions">' +
-      '<a class="btn btn--sm" href="/assets/docs/press-kit.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Пресс-кит (PDF)</a>' +
+      '<a class="btn btn--sm" href="/assets/docs/press-kit.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Пресс-кит (PDF)</a>' +
       '<a class="btn btn--sm btn--ghost" href="/docs">Документы</a>' +
       "</div>" +
       '<div class="presscard__stamp" aria-hidden="true">смена<br>контента<br><span>' +
@@ -6363,8 +7003,8 @@
           '<b>Учиться делать материалы</b><p>Практика, разборы и наставники: от первой заметки ' +
           'до собственного проекта.</p><span class="fill-card__go">Перейти →</span></a>' +
           '<a class="fill-card" href="/docs"><span class="kicker">Пресс-карта</span>' +
-          '<b>Стать автором с картой</b><p>Пять опубликованных материалов — и у вас пресс-карта ' +
-          'автора проекта.</p><span class="fill-card__go">Как это работает →</span></a>' +
+          '<b>Подать заявку на пресс-карту</b><p>Пять опубликованных материалов дают индивидуальному ' +
+          'автору право подать заявку; решение принимает редакция.</p><span class="fill-card__go">Как это работает →</span></a>' +
           '<a class="fill-card" href="/#map"><span class="kicker">Редакции</span>' +
           '<b>Своя редакция в регионе</b><p>Заявление на имя основателя, набор штата и работа ' +
           'с авторами своего региона.</p><span class="fill-card__go">Открыть карту →</span></a>';
@@ -6462,7 +7102,7 @@
               "двора или вуза. Редакция поможет с текстом, а после публикации вы получите " +
               "пресс-карту автора.</p>" +
               '<div class="empty__actions"><a class="btn btn--sm" href="/join">Стать автором</a>' +
-              '<a class="btn btn--sm btn--ghost" href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Памятка автору</a></div></div>');
+              '<a class="btn btn--sm btn--ghost" href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Памятка автору</a></div></div>');
 
       var note = $("[data-news-note]");
       if (note) note.hidden = allArticles().length === 0;
@@ -6816,8 +7456,8 @@
       "фотографов и видеографов в каждом регионе. Опыт публикаций не обязателен.</p>" +
       '<a class="btn btn--sm btn--block" href="/join">Зарегистрироваться</a></div>' +
       '<div class="aside-box"><h3>Документы</h3><ul>' +
-      '<li><a href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Памятка автору (PDF)</a></li>' +
-      '<li><a href="/assets/docs/polozhenie-o-redakcii.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Кодекс редакции (PDF)</a></li>' +
+      '<li><a href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Памятка автору (PDF)</a></li>' +
+      '<li><a href="/assets/docs/polozhenie-o-redakcii.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Кодекс редакции (PDF)</a></li>' +
       '<li><a href="/docs">Все документы</a></li>' +
       "</ul></div>" +
       '<div class="aside-box"><h3>На карте</h3>' +
@@ -6844,10 +7484,10 @@
       '<div class="path-choice" data-path-choice>' +
       '<button class="path-choice__card" type="button" data-path-pick="individual">' +
       '<b>Писать индивидуально</b><span>Свой аккаунт, свои темы, проверка редакции. ' +
-      "Пресс-карта — после пяти публикаций.</span></button>" +
+      "Пять опубликованных материалов дают право подать заявку на пресс-карту.</span></button>" +
       '<button class="path-choice__card" type="button" data-path-pick="editorial">' +
-      '<b>Вступить в редакцию региона</b><span>Заявление основателю, штат, редакционная ' +
-      "пресс-карта после трёх постов и общие проекты.</span></button></div>" +
+      '<b>Вступить в редакцию региона</b><span>Заявление основателю, работа в штате и общие ' +
+      "проекты. Сотрудник редакции может подать заявку на пресс-карту по должности.</span></button></div>" +
       '<p class="form__note" data-path-note></p>' +
       '<div class="editorial-list" data-editorial-list><p class="media-empty">Загружаем редакции…</p></div>' +
       (user
@@ -7037,7 +7677,14 @@
     var user = Store ? Store.currentUser() : null;
     var nextParam = param("next");
     var next = nextParam === "write" ? "/write" : nextParam === "admin" ? "/admin" : "/profile";
-    if (user) {
+    var resetMarker = window.location.hash.indexOf("#reset=") === 0;
+    var resetMatch = /^#reset=([a-f0-9]{64})$/i.exec(window.location.hash);
+    var resetToken = resetMatch ? resetMatch[1].toLowerCase() : "";
+    if (resetMarker) {
+      /* Токен живёт только во фрагменте URL и сразу удаляется из адресной строки. */
+      try { window.history.replaceState(null, "", window.location.pathname + window.location.search + "#login"); } catch (e) {}
+    }
+    if (user && !resetMarker) {
       window.location.replace(next);
       return;
     }
@@ -7081,9 +7728,13 @@
     });
     if (window.location.hash === "#login") switchTab("login");
 
-    /* восстановление доступа: код или заявка в редакцию */
+    /* Восстановление: одноразовая ссылка, сохранённый код или заявка редакции. */
     var recoveryOpen = $("[data-recovery-open]", box);
     var recoveryPanel = $("[data-recovery-panel]", box);
+    var linkRequestForm = $("[data-recovery-link-request]", box);
+    var linkResetForm = $("[data-recovery-link-reset]", box);
+    var resetForm = $("[data-recovery-reset]", box);
+    var requestForm = $("[data-recovery-request]", box);
     if (recoveryOpen && recoveryPanel) {
       recoveryOpen.addEventListener("click", function () {
         recoveryPanel.classList.toggle("is-hidden");
@@ -7092,8 +7743,78 @@
           : "Скрыть восстановление";
       });
     }
+    if (resetMarker) {
+      if (recoveryPanel) recoveryPanel.classList.remove("is-hidden");
+      if (recoveryOpen) recoveryOpen.textContent = "Скрыть восстановление";
+      if (linkRequestForm) linkRequestForm.classList.add("is-hidden");
+      if (resetForm) resetForm.classList.add("is-hidden");
+      if (requestForm) requestForm.classList.add("is-hidden");
+      if (linkResetForm) linkResetForm.classList.remove("is-hidden");
+      if (!resetToken) {
+        var badLinkError = $("[data-recovery-link-reset-error]", box);
+        if (badLinkError) {
+          badLinkError.textContent = "Ссылка повреждена. Запросите новую.";
+          badLinkError.classList.remove("is-hidden");
+        }
+        var badLinkButton = linkResetForm && $("button[type=submit]", linkResetForm);
+        if (badLinkButton) badLinkButton.disabled = true;
+      }
+    }
+    if (linkRequestForm) {
+      linkRequestForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var d = new FormData(linkRequestForm);
+        var err = $("[data-recovery-link-request-error]", box);
+        var note = $("[data-recovery-link-request-note]", box);
+        var btn = $("button[type=submit]", linkRequestForm);
+        if (btn) btn.disabled = true;
+        Store.recoveryLinkRequest(String(d.get("email") || "").trim()).then(function (res) {
+          if (btn) btn.disabled = false;
+          if (!res.ok) {
+            if (err) {
+              err.textContent = res.error || "Не удалось запросить ссылку.";
+              err.classList.remove("is-hidden");
+            }
+            return;
+          }
+          if (err) err.classList.add("is-hidden");
+          if (note) note.textContent = (res.message || "Если адрес зарегистрирован, ссылка отправлена.") +
+            " Проверьте входящие и папку «Спам»; повторный запрос доступен через минуту.";
+          linkRequestForm.reset();
+        });
+      });
+    }
 
-    var resetForm = $("[data-recovery-reset]", box);
+    if (linkResetForm) {
+      linkResetForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var d = new FormData(linkResetForm);
+        var pass = String(d.get("pass") || "");
+        var err = $("[data-recovery-link-reset-error]", box);
+        var btn = $("button[type=submit]", linkResetForm);
+        if (!resetToken) {
+          if (err) { err.textContent = "Ссылка повреждена или уже использована."; err.classList.remove("is-hidden"); }
+          return;
+        }
+        if (pass.length < 8) {
+          if (err) { err.textContent = "Новый пароль — не короче восьми символов."; err.classList.remove("is-hidden"); }
+          return;
+        }
+        if (btn) btn.disabled = true;
+        Store.recoveryLinkReset(resetToken, pass).then(function (res) {
+          if (btn) btn.disabled = false;
+          if (res.ok) {
+            window.location.href = "/profile?restored=1";
+            return;
+          }
+          if (err) {
+            err.textContent = res.error || "Ссылка недействительна или истекла.";
+            err.classList.remove("is-hidden");
+          }
+        });
+      });
+    }
+
     if (resetForm) {
       resetForm.addEventListener("submit", function (e) {
         e.preventDefault();
@@ -7119,7 +7840,6 @@
       });
     }
 
-    var requestForm = $("[data-recovery-request]", box);
     if (requestForm) {
       requestForm.addEventListener("submit", function (e) {
         e.preventDefault();
@@ -7142,11 +7862,9 @@
           }
           if (err) err.classList.add("is-hidden");
           if (note) {
-            note.textContent = res.mailSent
-              ? "Код отправлен на почту. Проверьте входящие и папку «Спам»."
-              : "Заявка ушла в редакцию. Код восстановления выдадут вручную — " +
-                "ответ придёт на эту почту, когда появится почтовый ящик проекта. " +
-                "Пока код не выдан, старый пароль продолжает работать.";
+            note.textContent = res.message ||
+              "Если аккаунт существует, инструкции придут на его почту, если почта проекта доступна. " +
+              "Если адрес не зарегистрирован, это сообщение можно проигнорировать.";
           }
           requestForm.reset();
         });
@@ -7287,11 +8005,13 @@
     }, function () {});
   }
 
-  /* Подтверждение почты: пока адрес не подтверждён, показываем спокойную
-     карточку. Ничего не блокируем — публикация работает и без неё. */
+  /* Подтверждение почты обязательно для заявок и авторских действий.
+     Код отправляется при регистрации, а здесь его можно ввести или запросить повторно. */
   function mountEmailCard(user) {
     var host = $("[data-email-card]");
     if (!host || !user) return;
+
+    var fromRegistration = !!param("confirm");
 
     function draw(verified) {
       if (verified) {
@@ -7299,8 +8019,10 @@
           '<div class="panel" style="padding:22px">' +
           '<span class="kicker">Почта</span>' +
           '<h3 style="margin:6px 0 8px">Адрес подтверждён</h3>' +
-          '<p style="font-size:.94rem;color:var(--ink-soft);margin:0">' +
-          esc(user.email) + " — на этот адрес придут коды восстановления и ответы редакции.</p></div>";
+          '<p style="font-size:.94rem;color:var(--ink-soft);margin:0 0 12px">' +
+          esc(user.email) + " — теперь доступны заявки и действия аккаунта.</p>" +
+          (fromRegistration ? '<a class="btn btn--ghost btn--sm" href="/school/">Продолжить в медиашколу</a>' : "") +
+          "</div>";
         return;
       }
       host.innerHTML =
@@ -7308,16 +8030,19 @@
         '<span class="kicker">Почта</span>' +
         '<h3 style="margin:6px 0 8px">Подтвердите адрес</h3>' +
         '<p style="font-size:.94rem;color:var(--ink-soft);margin:0 0 12px">' +
-        "Пришлём шестизначный код на " + esc(user.email) + ". Пока адрес не подтверждён, " +
-        "аккаунт не включён: отправка материалов, заявки и обращения закрыты. Так чужой " +
-        "человек не займёт вашу почту, а письма проекта будут доходить именно вам.</p>" +
+        "Код подтверждения отправлен на " + esc(user.email) + ". Введите шесть цифр ниже. " +
+        "Если письмо не пришло или срок кода истёк, запросите новый. До подтверждения почты " +
+        "нельзя отправить заявку или выполнить авторские действия.</p>" +
         '<div class="row" style="gap:10px;flex-wrap:wrap">' +
-        '<button class="btn btn--ghost btn--sm" type="button" data-confirm-send>Прислать код</button>' +
+        '<button class="btn btn--ghost btn--sm" type="button" data-confirm-send>' +
+        (fromRegistration ? "Отправить код повторно" : "Прислать код") + "</button>" +
         '<input class="confirm-input" type="text" inputmode="numeric" maxlength="6" ' +
-        'placeholder="000000" aria-label="Код из письма" data-confirm-code>' +
-        '<button class="btn btn--accent btn--sm" type="button" data-confirm-check>Подтвердить</button>' +
+        'autocomplete="one-time-code" placeholder="000000" aria-label="Код из письма" data-confirm-code>' +
+        '<button class="btn btn--accent btn--sm" type="button" data-confirm-check>Подтвердить почту</button>' +
         "</div>" +
-        '<p class="form__note" data-confirm-status></p></div>';
+        '<p class="form__note" data-confirm-status>' +
+        (fromRegistration ? "Аккаунт создан. Введите код из письма, чтобы включить его." : "") +
+        "</p></div>";
 
       var sendBtn = $("[data-confirm-send]", host);
       var checkBtn = $("[data-confirm-check]", host);
@@ -7350,7 +8075,8 @@
           Store.confirmCheck(code).then(function () {
             checkBtn.disabled = false;
             var fresh = Store.currentUser();
-            draw(!!(fresh && fresh.emailVerified));
+            if (fresh) user = fresh;
+            draw(true);
           }, function (err) {
             checkBtn.disabled = false;
             status.textContent = (err && err.message) || "Код не подошёл.";
@@ -7361,18 +8087,9 @@
 
     draw(!!user.emailVerified);
 
-    /* человек пришёл сразу после регистрации: подсвечиваем, что делать */
-    if (!user.emailVerified) {
-      var host2 = $("[data-profile-status]");
-      var fromReg = param("confirm");
-      if (host2 && fromReg) {
-        host2.textContent = "Аккаунт создан. Ниже введите код из письма — без него действия закрыты.";
-        host2.classList.remove("is-hidden");
-      }
-      var card = host;
-      if (card && fromReg && card.scrollIntoView) {
-        try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {}
-      }
+    /* После регистрации фокусируем человека на карточке с полем для кода. */
+    if (!user.emailVerified && fromRegistration && host.scrollIntoView) {
+      try { host.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {}
     }
   }
 
@@ -7617,8 +8334,8 @@
     processing: {
       kicker: "Документ для подписи",
       title: "Согласие на обработку персональных данных",
-      file: "/assets/docs/soglasie-na-obrabotku-pd.pdf?v=2026-11-12-1",
-      fileUnder14: "/assets/docs/soglasie-na-obrabotku-pd-do-14.pdf?v=2026-11-12-1",
+      file: "/assets/docs/soglasie-na-obrabotku-pd.pdf?v=2026-11-12-4",
+      fileUnder14: "/assets/docs/soglasie-na-obrabotku-pd-do-14.pdf?v=2026-11-12-4",
       none: "черновики и публикация закрыты",
       intro: "Выберите бланк по возрасту автора, подпишите его от руки и загрузите скан. " +
         "После проверки откроется работа в кабинете; для публикации материалов с данными " +
@@ -7631,8 +8348,8 @@
     distribution: {
       kicker: "Второй документ для подписи",
       title: "Согласие на распространение персональных данных",
-      file: "/assets/docs/soglasie-na-rasprostranenie-pd.pdf?v=2026-11-12-1",
-      fileUnder14: "/assets/docs/soglasie-na-rasprostranenie-pd-do-14.pdf?v=2026-11-12-1",
+      file: "/assets/docs/soglasie-na-rasprostranenie-pd.pdf?v=2026-11-12-4",
+      fileUnder14: "/assets/docs/soglasie-na-rasprostranenie-pd-do-14.pdf?v=2026-11-12-4",
       none: "публикация материалов с данными автора закрыта",
       intro: "Выберите бланк по возрасту автора, отметьте данные и объём разрешения, " +
         "подпишите его от руки и загрузите скан.",
@@ -7981,6 +8698,12 @@
       ". Статус виден на <a href=\"/school\">странице медиашколы</a>, письмо придёт на почту.</p></div>";
   }
 
+  function schoolEmailVerifyHtml() {
+    return '<div class="fill-note fill-note--flat" data-school-email-verify><b>Сначала подтвердите почту</b>' +
+      "<p>Для заявки нужен код из письма. Войдите в личный кабинет и введите его; если письмо не пришло, там же можно запросить новый код.</p>" +
+      '<a class="btn btn--accent btn--sm" href="/profile?confirm=1">Подтвердить адрес и ввести код</a></div>';
+  }
+
   function schoolFormHtml(app) {
     var again = app && app.status === "rejected";
     return '<div class="panel" style="padding:20px">' +
@@ -8007,6 +8730,11 @@
       var app = res.application;
       if (app && (app.status === "accepted" || app.status === "pending")) {
         host.innerHTML = schoolStateHtml(app);
+        return;
+      }
+      var currentUser = Store.currentUser();
+      if (currentUser && !currentUser.emailVerified) {
+        host.innerHTML = schoolEmailVerifyHtml();
         return;
       }
       host.innerHTML = schoolFormHtml(app);
@@ -8118,13 +8846,24 @@
       host.innerHTML = '<p class="form__note">Загружаем курс…</p>';
       Store.schoolMyCourse().then(function (res) {
         var cohort = res.cohort || null;
-        if (sec) sec.hidden = !cohort;
-        if (!cohort) { host.innerHTML = ""; return; }
+        if (sec) sec.hidden = false;
+        if (!cohort) {
+          var waitingUser = Store.currentUser() || {};
+          var waitingName = String(waitingUser.name || "ученик").trim().split(/\s+/)[0] || "ученик";
+          host.innerHTML = '<div class="school-studio__empty"><span class="school-studio__eyebrow">СМЕНА КОНТЕНТА · МЕДИАШКОЛА</span>' +
+            '<h2>Привет, ' + esc(waitingName) + '!</h2>' +
+            '<p>Заявка принята. Редакция закрепит за вами учебный набор — после этого здесь появятся уроки, задания, тесты и календарь.</p>' +
+            '<div class="school-studio__empty-note"><b>Что дальше</b><span>Проверьте почту и загляните сюда позже: кабинет обновится автоматически после зачисления.</span></div>' +
+            '<a class="school-studio__secondary" href="/profile">Перейти в личный кабинет</a></div>';
+          return;
+        }
         var assignments = res.assignments || [];
         var subs = res.subs || [];
         var modules = res.modules || [];
         var quizzes = res.quizzes || [];
         var myQuiz = res.myQuiz || {};
+        var completedModules = {};
+        (res.completedModules || res.moduleProgress || []).forEach(function (id) { completedModules[id] = true; });
         var mine = {};
         subs.forEach(function (sub) {
           if (sub.group) return;
@@ -8133,6 +8872,10 @@
         });
         var groups = subs.filter(function (sub) { return sub.group; });
         var statusLabel = { pending: "на проверке", accepted: "принято", returned: "есть разбор" };
+        var studioUser = Store.currentUser() || {};
+        var studioName = String(studioUser.name || "ученик").trim();
+        var studioFirstName = studioName.split(/\s+/)[0] || "ученик";
+        var studioToday = new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" });
         function daysLeft(a) {
           if (!a.dueAt) return null;
           var due = new Date(String(a.dueAt).replace(/(\d{4}-\d{2}-\d{2}).*/, "$1T23:59:59"));
@@ -8145,6 +8888,174 @@
           var word = left === 0 ? "сегодня — последний день" : left === 1 ? "остался 1 день" : "осталось " + left + " дня";
           return '<div class="fill-note" style="border-color:rgba(214,78,58,.4);background:rgba(214,78,58,.06);margin-top:10px">' +
             "<b>Срок близко</b><p>До дедлайна " + word + ". Сдайте работу — разбор редакции увидит весь набор.</p></div>";
+        }
+        function courseProgressParts() {
+          var done = 0;
+          assignments.forEach(function (a) { if (mine[a.id] && mine[a.id].status === "accepted") done++; });
+          modules.forEach(function (m) { if (completedModules[m.id]) done++; });
+          quizzes.forEach(function (q) { if (myQuiz[q.id] && myQuiz[q.id].passed) done++; });
+          var total = assignments.length + modules.length + quizzes.length;
+          return { done: done, total: total, percent: total ? Math.round(done * 100 / total) : 0 };
+        }
+        function courseIsComplete() {
+          return assignments.length + modules.length + quizzes.length > 0 &&
+            assignments.every(function (a) { return mine[a.id] && mine[a.id].status === "accepted"; }) &&
+            modules.every(function (m) { return !!completedModules[m.id]; }) &&
+            quizzes.every(function (q) { return !!(myQuiz[q.id] && myQuiz[q.id].passed); });
+        }
+        function courseCompletionHtml() {
+          return courseIsComplete()
+            ? '<div class="fill-note fill-note--ok" style="margin-bottom:14px" data-course-complete><b>Курс набора пройден!</b>' +
+              "<p>Уроки пройдены, все задания приняты и тесты зачтены. Редакция подготовит справку о завершении курса — " +
+              "она появится в кабинете, а баллы за курс уже начислены.</p>" +
+              '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
+              '<a class="btn btn--accent btn--sm" href="/write">Продолжайте публиковать</a>' +
+              '<a class="btn btn--ghost btn--sm" href="/docs">Документы проекта</a></div></div>'
+            : "";
+        }
+        function courseProgressHtml() {
+          var p = courseProgressParts();
+          return '<div class="school-progress"><div class="school-progress__label"><b data-course-progress-count>' +
+            p.done + " из " + p.total + " пунктов" +
+            '</b><span data-course-progress-percent>' + p.percent + "%</span></div>" +
+            '<div class="school-progress__track" role="progressbar" aria-label="Прогресс курса" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + p.percent + '">' +
+            '<i data-course-progress-fill style="width:' + p.percent + '%"></i></div>' +
+            '<p class="form__note">Учитываются пройденные материалы, принятые задания и зачтённые тесты.</p></div>';
+        }
+        function refreshCourseProgress() {
+          var p = courseProgressParts();
+          var count = $("[data-course-progress-count]", host);
+          var percent = $("[data-course-progress-percent]", host);
+          var fill = $("[data-course-progress-fill]", host);
+          var track = $("[role=progressbar]", host);
+          if (count) count.textContent = p.done + " из " + p.total + " пунктов";
+          if (percent) percent.textContent = p.percent + "%";
+          if (fill) fill.style.width = p.percent + "%";
+          if (track) track.setAttribute("aria-valuenow", String(p.percent));
+          var lessonStat = $("[data-school-studio-stat='lessons']", host);
+          var assignmentStat = $("[data-school-studio-stat='assignments']", host);
+          var percentStat = $("[data-school-studio-stat='percent']", host);
+          var quizStat = $("[data-school-passed-quizzes]", host);
+          var pointsStat = $("[data-school-points]", host);
+          if (lessonStat) lessonStat.textContent = modules.filter(function (m) { return !!completedModules[m.id]; }).length;
+          if (assignmentStat) assignmentStat.textContent = assignments.filter(function (a) { return mine[a.id] && mine[a.id].status === "accepted"; }).length;
+          if (percentStat) percentStat.textContent = p.percent;
+          if (quizStat) quizStat.textContent = quizzes.filter(function (q) { return myQuiz[q.id] && myQuiz[q.id].passed; }).length;
+          if (pointsStat) pointsStat.textContent = Number(res.points || 0) + " баллов";
+          var completionHost = $("[data-course-completion-host]", host);
+          if (completionHost) completionHost.innerHTML = courseCompletionHtml();
+        }
+        var calendarMonth = new Date();
+        calendarMonth.setDate(1);
+        var calendarSelected = new Date();
+        var calendarEvents = [];
+        var calendarBusy = true;
+        var calendarError = "";
+        function calendarKey(date) {
+          return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+        }
+        function calendarDate(key) {
+          var p = String(key || "").split("-");
+          return p.length === 3 ? new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])) : new Date();
+        }
+        function calendarEventKey(event) {
+          var value = String(event.startsAt || "");
+          var date = new Date(value.length === 10 ? value + "T12:00:00" : value);
+          return isNaN(date.getTime()) ? value.slice(0, 10) : calendarKey(date);
+        }
+        function calendarRender(calHost) {
+          if (!calHost) return;
+          var year = calendarMonth.getFullYear();
+          var month = calendarMonth.getMonth();
+          var monthNames = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+          var weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+          var byDay = {};
+          calendarEvents.forEach(function (event) {
+            var key = calendarEventKey(event);
+            if (!byDay[key]) byDay[key] = [];
+            byDay[key].push(event);
+          });
+          var firstDay = new Date(year, month, 1);
+          var offset = (firstDay.getDay() + 6) % 7;
+          var gridStart = new Date(year, month, 1 - offset);
+          var cells = "";
+          for (var i = 0; i < 42; i++) {
+            var day = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+            var key = calendarKey(day);
+            var outside = day.getMonth() !== month;
+            var count = (byDay[key] || []).length;
+            cells += '<button type="button" class="school-calendar__day' + (outside ? " is-outside" : "") +
+              (key === calendarKey(calendarSelected) ? " is-selected" : "") + (key === calendarKey(new Date()) ? " is-today" : "") +
+              '" data-course-cal-day="' + key + '" aria-label="' + esc(fmtDate(key)) + (count ? ", событий: " + count : "") + '" aria-pressed="' +
+              (key === calendarKey(calendarSelected) ? "true" : "false") + '"><span>' + day.getDate() + "</span>" +
+              (count ? '<small>' + count + "</small>" : "") + "</button>";
+          }
+          var selectedKey = calendarKey(calendarSelected);
+          var selectedEvents = byDay[selectedKey] || [];
+          var typeNames = { lesson: "Урок", meeting: "Встреча", office_hours: "Вопросы и ответы", announcement: "Объявление", deadline: "Дедлайн" };
+          var agenda = selectedEvents.length
+            ? selectedEvents.map(function (event) {
+              var kind = event.type || "meeting";
+              var time = kind === "deadline" ? "до 23:59" : fmtTime(event.startsAt) + (event.endsAt ? "–" + fmtTime(event.endsAt) : "");
+              return '<article class="school-calendar__event school-calendar__event--' + esc(kind) + '"><div class="school-calendar__event-head">' +
+                '<span>' + esc(typeNames[kind] || "Событие") + " · " + esc(time) + "</span><b>" + esc(event.title) + "</b></div>" +
+                (event.description ? '<p>' + esc(event.description) + "</p>" : "") +
+                (event.link ? '<a href="' + esc(event.link) + '" target="_blank" rel="noopener">Открыть встречу</a>' : "") + "</article>";
+            }).join("")
+            : '<p class="form__note">На выбранную дату событий нет.</p>';
+          calHost.innerHTML = '<div class="panel school-calendar" aria-label="Календарь курса"><div class="panel__head"><div><span class="kicker">Мой календарь</span>' +
+            '<h3>' + monthNames[month].charAt(0).toUpperCase() + monthNames[month].slice(1) + " " + year + "</h3></div>" +
+            '<div class="school-calendar__nav"><button class="btn btn--ghost btn--sm" type="button" data-course-cal-move="-1" aria-label="Предыдущий месяц">←</button>' +
+            '<button class="btn btn--ghost btn--sm" type="button" data-course-cal-today>Сегодня</button>' +
+            '<button class="btn btn--ghost btn--sm" type="button" data-course-cal-move="1" aria-label="Следующий месяц">→</button></div></div>' +
+            '<p class="form__note">Дедлайны заданий появляются автоматически; встречи и уроки добавляет редакция.</p>' +
+            (calendarBusy ? '<p class="form__note">Загружаем события…</p>' : "") +
+            (calendarError ? '<p class="form__note is-error">' + esc(calendarError) + "</p>" : "") +
+            '<div class="school-calendar__weekdays">' + weekdays.map(function (dayName) { return "<span>" + dayName + "</span>"; }).join("") + "</div>" +
+            '<div class="school-calendar__grid">' + cells + "</div>" +
+            '<div class="school-calendar__agenda"><h4>' + esc(fmtDate(selectedKey)) + "</h4>" + agenda + "</div></div>";
+          $$("[data-course-cal-move]", calHost).forEach(function (button) {
+            button.addEventListener("click", function () {
+              calendarMonth = new Date(year, month + Number(button.getAttribute("data-course-cal-move")), 1);
+              calendarSelected = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
+              loadCalendar();
+            });
+          });
+          var todayButton = $("[data-course-cal-today]", calHost);
+          if (todayButton) todayButton.addEventListener("click", function () {
+            calendarSelected = new Date();
+            calendarMonth = new Date(calendarSelected.getFullYear(), calendarSelected.getMonth(), 1);
+            loadCalendar();
+          });
+          $$("[data-course-cal-day]", calHost).forEach(function (button) {
+            button.addEventListener("click", function () {
+              calendarSelected = calendarDate(button.getAttribute("data-course-cal-day"));
+              if (calendarSelected.getMonth() !== calendarMonth.getMonth() || calendarSelected.getFullYear() !== calendarMonth.getFullYear()) {
+                calendarMonth = new Date(calendarSelected.getFullYear(), calendarSelected.getMonth(), 1);
+                loadCalendar();
+              } else calendarRender(calHost);
+            });
+          });
+        }
+        function loadCalendar() {
+          var calHost = $("[data-school-calendar]", host);
+          if (!calHost) return;
+          var from = calendarKey(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1));
+          var to = calendarKey(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0));
+          calendarBusy = true;
+          calendarError = "";
+          calendarRender(calHost);
+          Store.schoolCalendar(cohort.id, from, to).then(function (result) {
+            calendarEvents = (result && result.events) || [];
+            calendarBusy = false;
+            calendarRender(calHost);
+            renderUpcoming();
+          }, function (err) {
+            calendarBusy = false;
+            calendarError = (err && err.message) || "Календарь не загрузился.";
+            calendarRender(calHost);
+            renderUpcoming();
+          });
         }
         function checklistHtml(a) {
           var mod = modules.filter(function (m) { return m.assignmentId === a.id && m.checklist; })[0];
@@ -8183,7 +9094,7 @@
             body = "<p>" + esc(a.brief) + (a.dueAt ? ' <span class="form__note">Срок: ' + esc(a.dueAt) + ".</span>" : "") + "</p>" +
               checklistHtml(a) + deadlineBanner(a) + sendForm(a);
           }
-          return '<div class="panel" style="padding:20px;margin-bottom:14px"><div class="panel__head"><h3>' + esc(a.title) + "</h3>" +
+          return '<div class="panel school-studio__task-card" data-school-item="assignment" data-school-id="' + esc(a.id) + '" style="padding:20px;margin-bottom:14px"><div class="panel__head"><h3>' + esc(a.title) + "</h3>" +
             '<span class="panel__tag">' + (sub ? esc(statusLabel[sub.status] || sub.status) : "ждёт работы") + "</span></div>" + body + "</div>";
         }).join("");
         var groupsHtml = groups.length
@@ -8197,7 +9108,7 @@
             "<p>Как только редакция разберёт первую работу набора, разбор появится здесь — его увидят все.</p></div>";
         function quizCard(q) {
           var last = myQuiz[q.id] || null;
-          var head = '<div class="panel" style="padding:20px;margin-bottom:14px" data-quiz="' + esc(q.id) + '">' +
+          var head = '<div class="panel school-studio__quiz-card" style="padding:20px;margin-bottom:14px" data-quiz="' + esc(q.id) + '" data-school-item="quiz" data-school-id="' + esc(q.id) + '">' +
             '<div class="panel__head"><h3>' + esc(q.title) + "</h3>" +
             '<span class="panel__tag">' + (last ? (last.passed ? "зачёт · " + last.score + "%" : last.score + "% · не зачёт") :
               "тест · " + q.points + " б.") + "</span></div>" +
@@ -8222,42 +9133,198 @@
             '<span class="form__note" data-quiz-note></span></div></div>' +
             '<div data-quiz-result></div></div>';
         }
-        var allDone = assignments.length > 0 && assignments.every(function (a) {
-          var sub = mine[a.id];
-          return sub && sub.status === "accepted";
-        });
-        var doneHtml = allDone
-          ? '<div class="fill-note fill-note--ok" style="margin-bottom:14px"><b>Курс набора пройден!</b>' +
-            "<p>Все задания приняты, разборы прочитаны. Редакция выдаст справку о завершении курса — " +
-            "она появится в кабинете, а баллы за курс уже начислены.</p>" +
-            '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
-            '<a class="btn btn--accent btn--sm" href="/write">Продолжайте публиковать</a>' +
-            '<a class="btn btn--ghost btn--sm" href="/docs">Документы проекта</a></div></div>'
-          : "";
         var quizzesHtml = quizzes.length
           ? '<div data-school-quizzes>' + quizzes.map(quizCard).join("") + "</div>"
           : "";
         var programHtml = modules.length
-          ? '<div class="panel" style="padding:20px;margin-bottom:14px"><div class="panel__head"><h3>Программа набора</h3>' +
-            '<span class="panel__tag">материалы редакции</span></div>' +
-            '<p class="form__note">Короткие материалы к заданиям: теория, примеры и чек-листы. Читайте перед работой.</p>' +
+          ? '<div class="panel" style="padding:20px;margin-bottom:14px"><div class="panel__head"><h3>Программа курса</h3>' +
+            '<span class="panel__tag">уроки и материалы</span></div>' +
+            '<p class="form__note">Читайте теорию и примеры перед заданием, затем отметьте урок пройденным — прогресс сохранится в аккаунте.</p>' +
             modules.map(function (m, i) {
               var a = assignments.filter(function (x) { return x.id === m.assignmentId; })[0];
-              return '<details class="school-tasks-item" style="margin-top:8px"' + (i === 0 ? " open" : "") + ">" +
-                "<summary>" + esc(m.title) + (a ? " · к заданию «" + esc(a.title) + "»" : "") + "</summary>" +
+              var completed = !!completedModules[m.id];
+              return '<details class="school-tasks-item school-studio__lesson-card" data-school-item="module" data-school-id="' + esc(m.id) + '" style="margin-top:8px"' + (i === 0 ? " open" : "") + ">" +
+                "<summary>" + esc(m.title) + (completed ? " · пройдено ✓" : "") + (a ? " · к заданию «" + esc(a.title) + "»" : "") + "</summary>" +
                 '<p style="white-space:pre-wrap">' + esc(m.body) + "</p>" +
                 (m.checklist ? '<p class="form__note"><b>Чек-лист:</b> ' + esc(m.checklist) + "</p>" : "") +
-                "</details>";
+                '<div class="school-lesson__footer"><span data-module-status="' + esc(m.id) + '" role="status">' +
+                (completed ? "Урок пройден" : "Материал ещё не отмечен как пройденный") + "</span>" +
+                '<button class="btn ' + (completed ? "btn--ghost" : "btn--accent") + ' btn--sm" type="button" data-module-complete="' + esc(m.id) + '"' +
+                (completed ? " disabled" : "") + ">" + (completed ? "Пройдено ✓" : "Отметить урок пройденным") + "</button>" +
+                '<span class="form__note" data-module-note="' + esc(m.id) + '"></span></div></details>';
             }).join("") + "</div>"
           : "";
+        var completedAssignments = assignments.filter(function (a) { return mine[a.id] && mine[a.id].status === "accepted"; }).length;
+        var completedLessons = modules.filter(function (m) { return !!completedModules[m.id]; }).length;
+        var passedQuizzes = quizzes.filter(function (q) { return myQuiz[q.id] && myQuiz[q.id].passed; }).length;
+        var returnedAssignment = assignments.filter(function (a) { return mine[a.id] && mine[a.id].status === "returned"; })[0];
+        var nextAssignment = assignments.filter(function (a) { return !mine[a.id]; })[0];
+        var pendingAssignment = assignments.filter(function (a) { return mine[a.id] && mine[a.id].status === "pending"; })[0];
+        var nextModule = modules.filter(function (m) { return !completedModules[m.id]; })[0];
+        var nextQuiz = quizzes.filter(function (q) { return !myQuiz[q.id] || !myQuiz[q.id].passed; })[0];
+        var nextStep = { label: "ВАШ КУРС", title: "Учебная программа набора «" + cohort.name + "»", description: "Уроки, задания, тесты и календарь собраны в одном кабинете.", tab: "lessons", action: "Открыть программу", type: "", id: "" };
+        if (returnedAssignment) {
+          nextStep = { label: "ЕСТЬ КОММЕНТАРИИ РЕДАКТОРА", title: returnedAssignment.title, description: returnedAssignment.brief, tab: "tasks", action: "Доработать задание", type: "assignment", id: returnedAssignment.id };
+        } else if (nextModule) {
+          nextStep = { label: "ПРОДОЛЖИТЬ ОБУЧЕНИЕ", title: nextModule.title, description: nextModule.body, tab: "lessons", action: "Перейти к уроку", type: "module", id: nextModule.id };
+        } else if (nextAssignment) {
+          nextStep = { label: "СЛЕДУЮЩЕЕ ЗАДАНИЕ", title: nextAssignment.title, description: nextAssignment.brief, tab: "tasks", action: "Открыть задание", type: "assignment", id: nextAssignment.id };
+        } else if (nextQuiz) {
+          nextStep = { label: "ПРОВЕРКА ЗНАНИЙ", title: nextQuiz.title, description: "Короткий тест закрепит материал. Попытки можно повторять.", tab: "tests", action: "Пройти тест", type: "quiz", id: nextQuiz.id };
+        } else if (pendingAssignment) {
+          nextStep = { label: "РАБОТА НА ПРОВЕРКЕ", title: pendingAssignment.title, description: "Редактор получил вашу работу. Как только появится разбор, он будет здесь.", tab: "tasks", action: "Посмотреть статус", type: "assignment", id: pendingAssignment.id };
+        } else if (courseProgressParts().total > 0 && courseProgressParts().done === courseProgressParts().total) {
+          nextStep = { label: "ОТЛИЧНАЯ РАБОТА", title: "Все текущие шаги пройдены", description: "Можно перечитать разборы набора или продолжить публиковаться вместе со «Сменой контента».", tab: "feedback", action: "Посмотреть разборы", type: "", id: "" };
+        }
+        function shortStudioText(value, max) {
+          var text = String(value || "").replace(/\s+/g, " ").trim();
+          return esc(text.length > max ? text.slice(0, max - 1) + "…" : text);
+        }
+        var overviewCards = [];
+        modules.forEach(function (m) {
+          if (overviewCards.length >= 4 || completedModules[m.id]) return;
+          overviewCards.push({ kind: "Урок", title: m.title, detail: shortStudioText(m.body, 110), tab: "lessons", type: "module", id: m.id, state: "Не пройден" });
+        });
+        assignments.forEach(function (a) {
+          if (overviewCards.length >= 4) return;
+          var current = mine[a.id];
+          if (current && current.status !== "returned") return;
+          overviewCards.push({ kind: "Задание", title: a.title, detail: shortStudioText(a.brief, 110), tab: "tasks", type: "assignment", id: a.id,
+            state: current && current.status === "returned" ? "Нужны правки" : a.dueAt ? "Срок: " + esc(a.dueAt) : "Ждёт вашей работы" });
+        });
+        quizzes.forEach(function (q) {
+          if (overviewCards.length >= 4 || (myQuiz[q.id] && myQuiz[q.id].passed)) return;
+          overviewCards.push({ kind: "Тест", title: q.title, detail: "Вопросов: " + q.questions.length + " · зачёт с " + q.passScore + "%", tab: "tests", type: "quiz", id: q.id, state: myQuiz[q.id] ? "Можно пересдать" : "Не начат" });
+        });
+        if (!overviewCards.length && pendingAssignment) {
+          overviewCards.push({ kind: "На проверке", title: pendingAssignment.title, detail: "Работа отправлена редактору. Разбор появится в кабинете.", tab: "tasks", type: "assignment", id: pendingAssignment.id, state: "Ожидайте разбор" });
+        }
+        var overviewCardsHtml = overviewCards.length
+          ? '<div class="school-studio__action-list">' + overviewCards.map(function (item) {
+              return '<button class="school-studio__action-card" type="button" data-school-open-tab="' + item.tab + '" data-school-open-type="' + item.type + '" data-school-open-id="' + esc(item.id) + '">' +
+                '<span class="school-studio__action-kind">' + esc(item.kind) + '</span><b>' + esc(item.title) + '</b><span>' + item.detail + '</span><small>' + item.state + ' <i aria-hidden="true">→</i></small></button>';
+            }).join("") + "</div>"
+          : '<div class="school-studio__empty-inline"><b>Пока всё спокойно</b><span>Новые уроки и задания появятся здесь, когда редакция добавит их в программу.</span></div>';
+        function upcomingHtml() {
+          if (calendarBusy && !calendarEvents.length) return '<p class="school-studio__muted">Подключаем календарь…</p>';
+          var todayKey = calendarKey(new Date());
+          var upcoming = calendarEvents.filter(function (event) { return calendarEventKey(event) >= todayKey; }).sort(function (a, b) {
+            return String(a.startsAt || "").localeCompare(String(b.startsAt || ""));
+          }).slice(0, 4);
+          if (!upcoming.length) return '<p class="school-studio__muted">Ближайших событий пока нет. Дедлайны и встречи появятся здесь.</p>';
+          var typeNames = { lesson: "Урок", meeting: "Встреча", office_hours: "Вопросы и ответы", announcement: "Объявление", deadline: "Дедлайн" };
+          return '<div class="school-studio__upcoming-list">' + upcoming.map(function (event) {
+            var kind = event.type || "meeting";
+            var dateLabel = fmtDate(event.startsAt);
+            var timeLabel = kind === "deadline" ? "до конца дня" : fmtTime(event.startsAt);
+            return '<article class="school-studio__upcoming"><span><b>' + esc(dateLabel) + '</b><small>' + esc(timeLabel) + '</small></span>' +
+              '<div><small>' + esc(typeNames[kind] || "Событие") + '</small><b>' + esc(event.title) + '</b></div></article>';
+          }).join("") + "</div>";
+        }
+        function renderUpcoming() {
+          var upcomingHost = $("[data-school-upcoming]", host);
+          if (upcomingHost) upcomingHost.innerHTML = upcomingHtml();
+        }
+        var assignmentsHtml = assignments.length
+          ? cards
+          : '<div class="school-studio__empty-inline"><b>Заданий пока нет</b><span>Редакция скоро добавит первое задание набора — оно появится здесь.</span></div>';
+        var lessonsEmptyHtml = '<div class="school-studio__empty-inline"><b>Материалы готовятся</b><span>Уроки и чек-листы появятся здесь, когда преподаватель добавит их в программу.</span></div>';
+        var testsEmptyHtml = '<div class="school-studio__empty-inline"><b>Тестов пока нет</b><span>Проверочные задания появятся здесь после прохождения первых уроков.</span></div>';
+        var personalFeedback = assignments.map(function (a) {
+          var sub = mine[a.id];
+          if (!sub || (!sub.groupNote && !sub.personalNote)) return "";
+          return '<article class="school-studio__feedback"><span>' + esc(a.title) + ' · ' + esc(schDate(sub.reviewedAt || sub.createdAt)) + '</span>' +
+            (sub.groupNote ? '<p><b>Группе:</b> ' + esc(sub.groupNote) + '</p>' : "") +
+            (sub.personalNote ? '<p><b>Лично вам:</b> ' + esc(sub.personalNote) + '</p>' : "") + '</article>';
+        }).join("");
+        var personalFeedbackHtml = personalFeedback
+          ? '<div class="panel school-studio__feedback-panel"><div class="school-studio__panel-head"><div><span class="school-studio__eyebrow">ЛИЧНО ВАМ</span><h3>Разборы ваших работ</h3></div></div>' + personalFeedback + '</div>'
+          : '<div class="school-studio__empty-inline"><b>Личных разборов пока нет</b><span>Здесь появятся комментарии редактора к вашим работам.</span></div>';
+        var progress = courseProgressParts();
+        var profileInitial = studioFirstName.charAt(0).toLocaleUpperCase("ru-RU");
+        var navBadges = { lessons: modules.length, tasks: assignments.filter(function (a) { return !mine[a.id] || mine[a.id].status === "returned"; }).length,
+          tests: quizzes.filter(function (q) { return !myQuiz[q.id] || !myQuiz[q.id].passed; }).length };
         host.innerHTML =
-          '<div class="panel" style="padding:20px;margin-bottom:14px"><div class="panel__head"><h3>' + esc(cohort.name) + "</h3>" +
-          '<span class="panel__tag">баллы: ' + Number(res.points || 0) + "</span></div>" +
-          '<p class="form__note">Задания общие для набора, дедлайн один на всех. После разбора работу можно сдать снова.</p></div>' +
-          doneHtml +
-          (assignments.length ? cards : '<div class="fill-note fill-note--flat"><b>Заданий пока нет</b>' +
-            "<p>Редакция скоро добавит первое задание набора — оно появится здесь.</p></div>") +
-          quizzesHtml + programHtml + groupsHtml;
+          '<div class="school-studio" data-school-studio>' +
+            '<aside class="school-studio__sidebar"><a class="school-studio__brand" href="/school"><span class="school-studio__mark" aria-hidden="true">С</span><span>СМЕНА<small>МЕДИАШКОЛА</small></span></a>' +
+              '<span class="school-studio__nav-label">ТВОЁ ОБУЧЕНИЕ</span><nav class="school-studio__nav" aria-label="Навигация по курсу" role="tablist">' +
+                '<button class="school-studio__nav-btn is-active" type="button" role="tab" aria-selected="true" data-school-tab="overview"><span class="school-studio__nav-icon">⌂</span>Обзор</button>' +
+                '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="lessons"><span class="school-studio__nav-icon">▶</span>Уроки<span class="school-studio__count">' + navBadges.lessons + '</span></button>' +
+                '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="tasks"><span class="school-studio__nav-icon">▤</span>Задания' + (navBadges.tasks ? '<span class="school-studio__count">' + navBadges.tasks + '</span>' : '') + '</button>' +
+                '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="tests"><span class="school-studio__nav-icon">✓</span>Тесты' + (navBadges.tests ? '<span class="school-studio__count">' + navBadges.tests + '</span>' : '') + '</button>' +
+                '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="calendar"><span class="school-studio__nav-icon">▦</span>Календарь</button>' +
+                '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="feedback"><span class="school-studio__nav-icon">↳</span>Разборы</button>' +
+              '</nav><div class="school-studio__sidebar-bottom"><a href="/profile"><span class="school-studio__avatar">' + esc(profileInitial) + '</span><span><b>' + esc(studioFirstName) + '</b><small>Личный кабинет</small></span><i aria-hidden="true">→</i></a></div></aside>' +
+            '<div class="school-studio__main"><header class="school-studio__top"><span>МЕДИАШКОЛА <i>/</i> КАБИНЕТ УЧЕНИКА</span><div><span class="school-studio__cohort">' + esc(cohort.name) + '</span><a href="/profile">' + esc(studioName) + '</a></div></header>' +
+              '<div class="school-studio__content">' +
+                '<section class="school-studio__view" id="school-studio-view-overview" data-school-view="overview" role="tabpanel">' +
+                  '<div class="school-studio__welcome"><div><span class="school-studio__eyebrow">ЛИЧНЫЙ КАБИНЕТ</span><h1>Привет, ' + esc(studioFirstName) + '!</h1><p>Всё для твоего обучения — в одном месте.</p></div><time>' + esc(studioToday.charAt(0).toLocaleUpperCase("ru-RU") + studioToday.slice(1)) + '</time></div>' +
+                  '<section class="school-studio__hero"><div><span class="school-studio__hero-kicker"><i></i>' + esc(nextStep.label) + '</span><h2>' + esc(nextStep.title) + '</h2><p>' + shortStudioText(nextStep.description, 210) + '</p>' +
+                    '<button class="school-studio__primary" type="button" data-school-open-tab="' + nextStep.tab + '" data-school-open-type="' + nextStep.type + '" data-school-open-id="' + esc(nextStep.id) + '">' + esc(nextStep.action) + '<span aria-hidden="true">→</span></button></div><span class="school-studio__hero-tag">' + esc(cohort.name) + '</span></section>' +
+                  '<div class="school-studio__stats"><div><span>Уроков пройдено</span><b><em data-school-studio-stat="lessons">' + completedLessons + '</em><small> / ' + modules.length + '</small></b></div><div><span>Заданий принято</span><b><em data-school-studio-stat="assignments">' + completedAssignments + '</em><small> / ' + assignments.length + '</small></b></div><div><span>Общий прогресс</span><b><em data-school-studio-stat="percent">' + progress.percent + '</em><small>%</small></b></div></div>' +
+                  '<div class="school-studio__overview-grid"><section class="school-studio__overview-panel"><div class="school-studio__panel-head"><div><span class="school-studio__eyebrow">ТВОЙ СЛЕДУЮЩИЙ ШАГ</span><h3>Продолжить курс</h3></div><button class="school-studio__text-link" type="button" data-school-open-tab="lessons">Все уроки →</button></div>' + overviewCardsHtml + '</section>' +
+                    '<section class="school-studio__overview-panel school-studio__schedule"><div class="school-studio__panel-head"><div><span class="school-studio__eyebrow">СРОКИ И ВСТРЕЧИ</span><h3>Ближайшие события</h3></div><button class="school-studio__text-link" type="button" data-school-open-tab="calendar">Календарь →</button></div><div data-school-upcoming>' + upcomingHtml() + '</div></section></div>' +
+                  '<div class="school-studio__progress-panel"><div><span class="school-studio__eyebrow">ТВОЯ ТРАЕКТОРИЯ</span><h3>Прогресс курса</h3></div>' + courseProgressHtml() + '<p class="school-studio__points">Баланс курса <b data-school-points>' + Number(res.points || 0) + ' баллов</b> · зачтено тестов: <span data-school-passed-quizzes>' + passedQuizzes + '</span> из ' + quizzes.length + '</p></div>' +
+                '</section>' +
+                '<section class="school-studio__view" id="school-studio-view-lessons" data-school-view="lessons" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПРОГРАММА НАБОРА</span><h2>Уроки и материалы</h2><p>Теория, примеры и чек-листы для практики. Прогресс сохраняется в твоём аккаунте.</p></div>' + (programHtml || lessonsEmptyHtml) + '</section>' +
+                '<section class="school-studio__view" id="school-studio-view-tasks" data-school-view="tasks" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПРАКТИКА</span><h2>Задания</h2><p>Сдавай работу, следи за статусом и возвращайся к разбору редактора.</p></div><div data-course-completion-host>' + courseCompletionHtml() + '</div>' + assignmentsHtml + '</section>' +
+                '<section class="school-studio__view" id="school-studio-view-tests" data-school-view="tests" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПРОВЕРЬ СЕБЯ</span><h2>Тесты курса</h2><p>Ответы проверяются сервером. Результат и пояснения появятся после отправки.</p></div>' + (quizzesHtml || testsEmptyHtml) + '</section>' +
+                '<section class="school-studio__view" id="school-studio-view-calendar" data-school-view="calendar" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПЛАНИРУЙ УЧЁБУ</span><h2>Календарь курса</h2><p>Дедлайны заданий и встречи редакции в одном расписании.</p></div><div data-school-calendar></div></section>' +
+                '<section class="school-studio__view" id="school-studio-view-feedback" data-school-view="feedback" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ОБРАТНАЯ СВЯЗЬ</span><h2>Разборы</h2><p>Личные комментарии видны только тебе, групповые — всему набору.</p></div>' + personalFeedbackHtml + groupsHtml + '</section>' +
+              '</div></div></div>';
+        function switchStudioView(name, targetType, targetId, writeHash) {
+          var allowed = ["overview", "lessons", "tasks", "tests", "calendar", "feedback"];
+          if (allowed.indexOf(name) < 0) name = "overview";
+          $$("[data-school-view]", host).forEach(function (view) { view.hidden = view.getAttribute("data-school-view") !== name; });
+          $$("[data-school-tab]", host).forEach(function (tab) {
+            var active = tab.getAttribute("data-school-tab") === name;
+            tab.classList.toggle("is-active", active);
+            tab.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          if (writeHash && window.history && window.history.replaceState) {
+            try { var url = new URL(window.location.href); url.hash = "course/" + name; window.history.replaceState(null, "", url.pathname + url.search + url.hash); } catch (e) {}
+          }
+          if (targetType && targetId) {
+            var target = $$('[data-school-item="' + targetType + '"]', host).filter(function (item) { return item.getAttribute("data-school-id") === targetId; })[0];
+            if (target) {
+              if (target.tagName.toLowerCase() === "details") target.open = true;
+              target.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          }
+        }
+        $$("[data-school-tab]", host).forEach(function (tab) {
+          tab.addEventListener("click", function () { switchStudioView(tab.getAttribute("data-school-tab"), "", "", true); });
+        });
+        $$("[data-school-open-tab]", host).forEach(function (button) {
+          button.addEventListener("click", function () {
+            switchStudioView(button.getAttribute("data-school-open-tab"), button.getAttribute("data-school-open-type"), button.getAttribute("data-school-open-id"), true);
+          });
+        });
+        var hashTab = String(window.location.hash || "").split("/");
+        switchStudioView(hashTab[0] === "#course" && hashTab[1] ? hashTab[1].toLowerCase() : "overview", "", "", false);
+        loadCalendar();
+        $$("[data-module-complete]", host).forEach(function (button) {
+          button.addEventListener("click", function () {
+            var moduleId = button.getAttribute("data-module-complete");
+            var note = host.querySelector('[data-module-note="' + moduleId + '"]');
+            var status = host.querySelector('[data-module-status="' + moduleId + '"]');
+            button.disabled = true;
+            if (note) note.textContent = "Сохраняем прогресс…";
+            Store.schoolModuleComplete(moduleId).then(function (result) {
+              completedModules[moduleId] = true;
+              if (result.awarded) res.points = Number(res.points || 0) + Number(result.awarded || 0);
+              button.textContent = "Пройдено ✓";
+              button.classList.remove("btn--accent");
+              button.classList.add("btn--ghost");
+              if (status) status.textContent = "Урок пройден";
+              if (note) note.textContent = result.awarded ? "Начислено " + result.awarded + " балла за урок." : "Прогресс сохранён.";
+              refreshCourseProgress();
+            }, function (err) {
+              button.disabled = false;
+              if (note) note.textContent = (err && err.message) || "Не удалось сохранить прогресс.";
+            });
+          });
+        });
         $$("[data-course-send]", host).forEach(function (btn) {
           btn.addEventListener("click", function () {
             var id = btn.getAttribute("data-course-send");
@@ -8348,6 +9415,9 @@
             btn.disabled = true;
             if (note) note.textContent = "Проверяем…";
             Store.schoolQuizSubmit(quizId, answers).then(function (resu) {
+              myQuiz[quizId] = Object.assign({}, myQuiz[quizId] || {}, { passed: !!resu.passed, score: Number(resu.score || 0), attempt: Number(resu.attempt || 1) });
+              if (resu.awarded) res.points = Number(res.points || 0) + Number(resu.awarded || 0);
+              refreshCourseProgress();
               var resultHost = panel.querySelector("[data-quiz-result]");
               var form = panel.querySelector("[data-quiz-form]");
               if (form) form.remove();
@@ -8388,8 +9458,17 @@
         ". Это не запрет: можно подать заявку снова и рассказать о себе подробнее.</p></div>";
     }
 
+    function setStudentDashboardMode(active) {
+      if (document.body) document.body.classList.toggle("school-studio-mode", !!active);
+      $$("#main > section").forEach(function (section) {
+        if (section.id === "course") section.hidden = !active;
+        else section.hidden = !!active;
+      });
+    }
+
     var user = Store.currentUser();
     if (!user) {
+      setStudentDashboardMode(false);
       if (statusHost) statusHost.innerHTML =
         '<div class="fill-note fill-note--flat"><b>Заявка — после регистрации</b>' +
         "<p>Создайте аккаунт: почта, код из письма, пароль — минута. После входа на этой странице " +
@@ -8409,6 +9488,7 @@
         var consentsOk = processing && distributionOk;
         var steps = [
           ["Аккаунт создан", true],
+          ["Почта подтверждена", !!user.emailVerified],
           ["Оба согласия подписаны", consentsOk],
           ["Заявка подана", !!(app && app.status !== "rejected")],
           ["Решение редакции", !!(app && app.status === "accepted")],
@@ -8423,19 +9503,21 @@
             (app ? '<span class="panel__tag">' + esc(app.status === "accepted" ? "приняты" : app.status === "pending" ? "на проверке" : "требует внимания") + "</span>"
               : '<span class="panel__tag">заявки ещё нет</span>') + "</div>" +
             stepsHtml +
-            (!consentsOk ? '<p class="form__note">Для заявки нужны два подписанных согласия — ' +
-              '<a href="/profile">подписать в кабинете</a>.</p>' : "") +
+            (!user.emailVerified
+              ? '<p class="form__note">Для заявки сначала подтвердите почту: <a href="/profile?confirm=1">ввести код из письма</a>.</p>'
+              : !consentsOk ? '<p class="form__note">Для заявки нужны два подписанных согласия — ' +
+                '<a href="/profile">подписать в кабинете</a>.</p>' : "") +
             "</div>";
         }
         var courseSec = document.getElementById("course");
         var courseHost = $("[data-school-course]");
-        if (courseHost) {
-          if (app && app.status === "accepted") drawCourse(courseHost, courseSec);
-          else if (courseSec) courseSec.hidden = true;
-        }
+        var isSchoolStudent = !!(app && app.status === "accepted");
+        setStudentDashboardMode(isSchoolStudent);
+        if (courseHost && isSchoolStudent) drawCourse(courseHost, courseSec);
         if (applyHost) {
           if (app && app.status === "accepted") applyHost.innerHTML = drawAccepted(app);
           else if (app && app.status === "pending") applyHost.innerHTML = drawPending(app, "Заявка на рассмотрении");
+          else if (!user.emailVerified) applyHost.innerHTML = schoolEmailVerifyHtml();
           else {
             applyHost.innerHTML =
               '<div class="panel" style="padding:20px">' +
@@ -8477,7 +9559,7 @@
     section.innerHTML =
       '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Первый набор</span>' +
       "<h2>Подать заявку</h2>" +
-      '<p class="sec-head__text">Нужен аккаунт и два подписанных согласия — остальное решает ваша мотивация. ' +
+      '<p class="sec-head__text">Нужен аккаунт с подтверждённой почтой и два подписанных согласия — остальное решает ваша мотивация. ' +
       'Заявка, её статус и учёба живут на <a href="/school">отдельной странице медиашколы</a>.</p></div></div>' +
       '<div data-school-host><p class="form__note">Проверяем аккаунт…</p></div>';
     cta.parentNode.insertBefore(section, cta);
@@ -8656,6 +9738,7 @@
         ["overview", "Обзор", ICONS.grid],
         ["posts", "Мои материалы", ICONS.doc],
         ["card", "Пресс-карта", ICONS.card],
+        ["documents", "Документы", ICONS.doc],
         ["progress", "Баллы и портфолио", ICONS.star],
         ["team", "Редакция и задачи", ICONS.users],
         ["settings", "Профиль и безопасность", ICONS.settings],
@@ -8732,6 +9815,7 @@
 
         /* ---- Обзор ------------------------------------------------------ */
         '<section class="cab-panel" data-cab-panel="overview" role="tabpanel" aria-label="Обзор">' +
+        '<div data-email-card style="margin-bottom:18px"></div>' +
         (param("new")
           ? '<div class="welcome"><b>Аккаунт создан.</b> Сначала загрузите оба согласия: на обработку данных и на распространение. ' +
             "После пяти опубликованных материалов можно подать заявку на пресс-карту.</div>"
@@ -8761,6 +9845,13 @@
         '<div class="cab-cols">' + teamBlock +
         "</div></section>" +
 
+        /* ---- Банк документов и годовое соглашение ----------------------- */
+        '<section class="cab-panel" data-cab-panel="documents" role="tabpanel" aria-label="Документы" hidden>' +
+        '<div class="cab-head"><span class="kicker">Личный архив</span><h2>Документы и годовое соглашение</h2>' +
+        '<p>Выданные PDF, личные вложения, запросы редакции и статус срока участия. ' +
+        'Скачать и открыть можно только документы своего аккаунта.</p></div>' +
+        '<div data-documents-cabinet><p class="form__note">Загружаем защищённый банк…</p></div></section>' +
+
         /* ---- Материалы -------------------------------------------------- */
         '<section class="cab-panel" data-cab-panel="posts" role="tabpanel" aria-label="Мои материалы" hidden>' +
         '<div class="cab-head cab-head--row"><div><span class="kicker">Мои материалы</span>' +
@@ -8789,15 +9880,15 @@
             (canWrite
               ? '<a class="btn btn--accent" href="/write">Написать материал</a>'
               : '<span class="btn btn--accent is-locked" aria-disabled="true">Написать материал</span>') +
-            '<a class="btn btn--ghost" href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Памятка автору</a></div></div>') +
+            '<a class="btn btn--ghost" href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Памятка автору</a></div></div>') +
         "</div></section>" +
 
         /* ---- Пресс-карта ------------------------------------------------ */
         '<section class="cab-panel" data-cab-panel="card" role="tabpanel" aria-label="Пресс-карта" hidden>' +
         '<div class="cab-head"><span class="kicker">Пресс-карта автора</span>' +
-        "<h2>Карта, заявка и печать</h2>" +
-        "<p>Статус, номер и срок действия приходят с сервера. Печатная карта — 85,6 × 54 мм, " +
-        "проверить её можно на странице /verify.</p></div>" +
+        "<h2>Карта и заявка</h2>" +
+        "<p>Статус, номер и срок действия приходят с сервера. Печатный экземпляр пресс-карты " +
+        "изготавливает и выдаёт редакция; статус можно проверить онлайн на странице /verify.</p></div>" +
         '<div data-profile-card><p class="form__note">Загружаем пресс-карту…</p></div>' +
         '<div data-card-app-host></div>' +
         "</section>" +
@@ -8864,7 +9955,9 @@
       bindPostFilters(host);
 
       initAnimations();
+      mountEmailCard(user);
       mountProfileCard();
+      mountDocumentsCabinet();
       mountProfilePoints();
       mountProfileEditorial();
       mountCardApplication();
@@ -9096,6 +10189,242 @@
       });
     }
 
+    function mountDocumentsCabinet() {
+      var box = $("[data-documents-cabinet]", host);
+      if (!box || !Store.documentBank) return;
+      var requestButtonBusy = false;
+      var membershipState = "not_signed";
+      var termsReady = false;
+      var signReady = false;
+
+      function saveGeneratedFile(file) {
+        if (!file || !file.blob) return;
+        var url = URL.createObjectURL(file.blob);
+        var link = document.createElement("a");
+        link.href = url;
+        link.download = file.filename || "soglashenie-dlya-pechati.pdf";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      }
+      function labelDoc(doc) {
+        var labels = { authorship: "Справка об авторстве", thanks: "Благодарность", annual_agreement: "Годовое соглашение",
+          press_card: "Пресс-карта", school_graduation: "Медиашкола", consent: "Согласие", portfolio: "Портфолио",
+          editorial_application: "Заявление в редакцию", other: "Документ" };
+        return labels[doc.type] || doc.type || "Документ";
+      }
+      function labelStatus(status) {
+        var labels = { issued: "Доступен", pending_review: "Проверяется редакцией", rejected: "Возвращён редакцией",
+          revoked: "Отозван", expired: "Срок истёк", stored_scan: "Личное вложение", draft_form: "Бумажная форма" };
+        return labels[status] || status || "Сохранён";
+      }
+      function renderDocument(doc) {
+        var fileActions = "";
+        if (doc.fileUrl && doc.integrityStatus !== "integrity_error") {
+          var isPdf = doc.mime === "application/pdf" && doc.ext === "pdf";
+          fileActions = '<a class="btn btn--sm" href="' + esc(doc.fileUrl) + '" target="_blank" rel="noopener">' +
+            (isPdf ? "Открыть / печатать PDF" : "Открыть вложение") + '</a>' +
+            (doc.downloadUrl ? '<a class="btn btn--sm btn--ghost" href="' + esc(doc.downloadUrl) + '">Скачать</a>' : "");
+        } else if (doc.fileUrl) {
+          fileActions = '<span class="form__note is-error">Файл нельзя открыть: контрольная сумма не совпадает.</span>';
+        }
+        if ((doc.metadata && doc.metadata.memberFileAccess === "editorial_only") || doc.source === "card_record") {
+          fileActions += '<span class="form__note">Печатный PDF хранится у редакции; в кабинете доступна онлайн-проверка карты.</span>';
+        }
+        if (doc.verificationAvailable) {
+          var verifyUrl = doc.type === "press_card" && doc.source === "card_record" ? "/verify#verify" : "/verify?type=document#verify";
+          fileActions += '<a class="btn btn--sm btn--ghost" href="' + verifyUrl + '">Проверить номер и код</a>';
+        }
+        var signers = (doc.signers || []).map(function (signer) {
+          return (signer.name || "Подписант") + (signer.method ? " · " + signer.method : "");
+        }).join("; ");
+        return '<article class="doc-vault-card doc-vault-card--member"><div class="doc-vault-card__head"><div>' +
+          '<span class="kicker">' + esc(labelDoc(doc)) + '</span><h4>' + esc(doc.title || "Документ") + '</h4></div>' +
+          '<span class="status ' + (doc.status === "issued" ? "status--pub" : doc.status === "revoked" || doc.status === "expired" ? "status--rejected" : "status--pending") + '">' +
+          esc(labelStatus(doc.status)) + '</span></div>' +
+          '<div class="doc-vault-meta">' + esc(doc.filename || doc.docNumber || "Личное вложение") + ' · ' + esc(fmtDate(doc.createdAt)) + '</div>' +
+          (doc.expiresAt ? '<p class="doc-vault-meta">Срок действия до: ' + esc(fmtDate(doc.expiresAt)) + '</p>' : "") +
+          '<p class="doc-vault-format">Формат: <b>' + esc((doc.metadata && doc.metadata.formatLabel) ||
+            (doc.source === "card_record" ? "Запись карты; печатный PDF у редакции" :
+              (doc.mime === "application/pdf" && doc.ext === "pdf" ? "PDF" : doc.mime || "не установлен"))) + '</b></p>' +
+          (doc.docNumber ? '<p class="doc-vault-meta">Номер: ' + esc(doc.docNumber) + '</p>' : "") +
+          '<p class="doc-vault-meta">Подписание: ' + esc(signers || doc.signatureTypeLabel || "не указано") + '</p>' +
+          '<p class="doc-vault-meta">Целостность: ' + esc(doc.integrityStatus === "file_unchanged" ? "совпадает с контрольной суммой" :
+            doc.integrityStatus === "integrity_error" ? "ошибка проверки" : doc.integrityStatus || "не проверена") + '</p>' +
+          (doc.reviewStatus === "reviewed" ? '<p class="doc-vault-caution">Просмотрено редакцией; это не удостоверяет подлинность внешних подписей или юридическую силу файла.</p>' : "") +
+          (doc.reviewNote ? '<p class="doc-vault-note">Комментарий редакции: ' + esc(doc.reviewNote) + '</p>' : "") +
+          '<div class="doc-vault-actions">' + fileActions + '</div></article>';
+      }
+      function renderRequest(request) {
+        var labels = { pending: "Ожидает ответа", in_review: "В работе", issued: "Документ готов", rejected: "Отклонена" };
+        return '<article class="doc-vault-request doc-vault-request--member"><div class="doc-vault-request__head"><div>' +
+          '<span class="kicker">' + esc(request.typeLabel || "Документ") + '</span><p>' + esc(request.purpose || "") + '</p></div>' +
+          '<span class="status ' + (request.status === "issued" ? "status--pub" : request.status === "rejected" ? "status--rejected" : "status--pending") + '">' +
+          esc(labels[request.status] || request.status || "Ожидает ответа") + '</span></div>' +
+          (request.note ? '<p class="doc-vault-note">' + esc(request.note) + '</p>' : "") +
+          '<div class="doc-vault-meta">Создана ' + esc(fmtDate(request.createdAt)) + '</div></article>';
+      }
+      function render(res) {
+        var docs = res.documents || [];
+        var requests = res.requests || [];
+        var membership = res.membershipAgreement || { status: "not_signed", frozen: false };
+        var terms = res.agreementTerms || { configured: false, notice: "Утверждённый текст соглашения пока не настроен." };
+        var setup = res.signatureSetup || { configured: false, signers: [] };
+        membershipState = membership.status || "not_signed";
+        termsReady = !!terms.configured;
+        signReady = termsReady && !!setup.configured && membershipState !== "active";
+        var statusText = membershipState === "active" ? "Действует" : membershipState === "expired" ? "Истёк · аккаунт заморожен" :
+          membershipState === "not_signed" ? "Не подписано" : membershipState;
+        var membershipLines = '<div class="diag"><div class="diag__row"><span>Статус</span><b>' + esc(statusText) + '</b></div>' +
+          (membership.expiresAt ? '<div class="diag__row"><span>' + (membershipState === "expired" ? "Истёк" : "Действует до") +
+            '</span><b>' + esc(fmtDate(membership.expiresAt)) + '</b></div>' : "") +
+          (membership.startsAt ? '<div class="diag__row"><span>Подписано</span><b>' + esc(fmtDate(membership.startsAt)) + '</b></div>' : "") +
+          (membership.termsVersion ? '<div class="diag__row"><span>Версия условий</span><b>' + esc(membership.termsVersion) + '</b></div>' : "") + '</div>';
+        var termList = terms.configured && Array.isArray(terms.terms)
+          ? '<ol class="doc-agreement-terms">' + terms.terms.map(function (line) { return '<li>' + esc(line) + '</li>'; }).join("") + '</ol>'
+          : '<p class="form__note">' + esc(terms.notice || "Утверждённый текст условий не загружен.") + '</p>';
+        var signatureNotice = !setup.configured
+          ? '<p class="form__note is-error">Подписание отключено: в закрытом хранилище не настроены обе подписи руководителей.</p>' : "";
+        var agreementActions = membershipState === "active"
+          ? '<p class="form__note">Новое соглашение можно будет подписать после истечения текущего срока. Действующее соглашение доступно в списке документов ниже.</p>'
+          : '<label class="check-line doc-agreement-ack"><input type="checkbox" data-agreement-ack ' + (!signReady ? 'disabled' : '') + '>' +
+            '<span>Я прочитал(а) условия соглашения и хочу запросить код для подписания.</span></label>' +
+            '<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<button class="btn btn--sm btn--accent" type="button" data-agreement-code ' + (!signReady ? 'disabled' : '') + '>Получить код на почту</button>' +
+            '<button class="btn btn--sm btn--ghost" type="button" data-agreement-paper ' + (!termsReady ? 'disabled' : '') + '>Скачать бумажную форму</button>' +
+            '</div><form class="doc-agreement-code is-hidden" data-agreement-form>' +
+            '<label class="field"><span>Код из письма</span><input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" data-agreement-code-input></label>' +
+            '<button class="btn btn--sm btn--accent" type="submit" data-agreement-sign ' + (!signReady ? 'disabled' : '') + '>Подписать соглашение</button>' +
+            '</form>';
+        var docsHtml = docs.length ? docs.map(renderDocument).join("")
+          : '<div class="empty"><h3>Документов пока нет</h3><p>После выдачи или загрузки в банк документы появятся здесь.</p></div>';
+        var requestsHtml = requests.length ? requests.map(renderRequest).join("")
+          : '<div class="empty"><h3>Запросов пока нет</h3><p>Создайте запрос, если нужен отдельный документ от редакции.</p></div>';
+        var requestDisabled = membership.frozen ? "disabled" : "";
+        box.innerHTML =
+          '<section class="doc-vault-member-section"><div class="doc-vault-section__head"><div><span class="kicker">Срок участия</span><h3>Годовое соглашение</h3></div>' +
+          '<button class="btn btn--ghost btn--sm" type="button" data-documents-refresh>Обновить</button></div>' +
+          membershipLines + (membership.frozen ? '<p class="doc-freeze-note">Действия аккаунта ограничены по истечении соглашения. Банк и уже выданные документы остаются доступны для чтения; можно подписать новую версию, если утверждённые условия загружены.</p>' : "") +
+          '<details class="doc-agreement"><summary>' + esc(terms.title || "Текст соглашения") + (terms.version ? ' · версия ' + esc(terms.version) : "") + '</summary>' +
+          termList + (terms.approvedAt ? '<p class="form__note">Утверждено: ' + esc(fmtDate(terms.approvedAt)) + '</p>' : "") + '</details>' +
+          signatureNotice + agreementActions +
+          '<p class="form__note" data-agreement-status role="status" aria-live="polite">' +
+          (terms.configured ? (membershipState === "active" ? "Условия показаны для справки." : "После получения код действует 10 минут.") : "") +
+          '</p></section>' +
+          '<section class="doc-vault-member-section"><div class="doc-vault-section__head"><div><span class="kicker">Выданные и личные</span><h3>Мои документы</h3></div>' +
+          '<span class="form__note">' + docs.length + '</span></div><div class="doc-vault-member-list">' + docsHtml + '</div></section>' +
+          '<section class="doc-vault-member-section"><div class="doc-vault-section__head"><div><span class="kicker">Обращения</span><h3>Запросить документ</h3></div></div>' +
+          '<form data-doc-request-form><div class="doc-vault-form-grid">' +
+          '<label class="field"><span>Вид документа</span><select data-doc-request-type ' + requestDisabled + '>' +
+          '<option value="authorship">Справка об авторстве</option><option value="press_card">Документ о пресс-карте</option>' +
+          '<option value="school">Справка о медиашколе</option><option value="contract">Соглашение</option><option value="other">Другой документ</option></select></label>' +
+          '<label class="field"><span>Для чего нужен</span><textarea rows="3" maxlength="800" minlength="10" required data-doc-request-purpose ' + requestDisabled + '></textarea></label>' +
+          '</div><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><button class="btn btn--sm btn--accent" type="submit" ' + requestDisabled + '>Отправить запрос</button>' +
+          '<span class="form__note" data-doc-request-status role="status"></span></div></form>' +
+          '<div class="doc-vault-member-list" data-doc-request-list>' + requestsHtml + '</div></section>';
+
+        var refresh = $('[data-documents-refresh]', box);
+        if (refresh) refresh.addEventListener("click", load);
+        var codeBtn = $('[data-agreement-code]', box);
+        if (codeBtn) codeBtn.addEventListener("click", function () {
+          var ack = $('[data-agreement-ack]', box);
+          var note = $('[data-agreement-status]', box);
+          if (!termsReady || !setup.configured || membershipState === "active") return;
+          if (!ack || !ack.checked) { if (note) note.textContent = "Сначала подтвердите, что прочитали условия."; return; }
+          codeBtn.disabled = true;
+          if (note) note.textContent = "Отправляем код на подтверждённую почту…";
+          Store.annualAgreementCode().then(function (result) {
+            codeBtn.disabled = false;
+            var form = $('[data-agreement-form]', box);
+            if (form) form.classList.remove("is-hidden");
+            var input = $('[data-agreement-code-input]', box);
+            if (input) input.focus();
+            if (note) note.textContent = "Код отправлен на " + (result.email || "вашу почту") + ". Он действует 10 минут.";
+          }, function (err) {
+            codeBtn.disabled = false;
+            if (note) note.textContent = (err && err.message) || "Не удалось запросить код.";
+          });
+        });
+        var agreementForm = $('[data-agreement-form]', box);
+        if (agreementForm) agreementForm.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var input = $('[data-agreement-code-input]', agreementForm);
+          var code = input ? (input.value || "").replace(/\D/g, "") : "";
+          var note = $('[data-agreement-status]', box);
+          var signBtn = $('[data-agreement-sign]', agreementForm);
+          if (code.length !== 6) { if (note) note.textContent = "Введите шесть цифр из письма."; return; }
+          var acknowledgement = $('[data-agreement-ack]', box);
+          if (!acknowledgement || !acknowledgement.checked) { if (note) note.textContent = "Подтвердите, что прочитали текст соглашения."; return; }
+          if (!termsReady || !signReady || membershipState === "active") { if (note) note.textContent = "Подписание сейчас недоступно."; return; }
+          if (signBtn) signBtn.disabled = true;
+          Store.annualAgreementSign(code).then(function (result) {
+            if (signBtn) signBtn.disabled = false;
+            if (input) input.value = "";
+            if (note) note.textContent = "Соглашение " + ((result.document && result.document.docNumber) || "") +
+              " подписано и добавлено в банк документов. Обновляем срок участия…";
+            if (Store.refreshMe) Store.refreshMe().then(load, load);
+            else load();
+          }, function (err) {
+            if (signBtn) signBtn.disabled = false;
+            if (note) note.textContent = (err && err.message) || "Не удалось подписать соглашение.";
+          });
+        });
+        var paperBtn = $('[data-agreement-paper]', box);
+        if (paperBtn) paperBtn.addEventListener("click", function () {
+          var note = $('[data-agreement-status]', box);
+          if (!termsReady) return;
+          paperBtn.disabled = true;
+          if (note) note.textContent = "Готовим незаполненную бумажную форму…";
+          Store.annualAgreementPaper().then(function (file) {
+            paperBtn.disabled = false;
+            saveGeneratedFile(file);
+            if (note) note.textContent = "Скачана бумажная форма. Она не активирует соглашение и не снимает заморозку аккаунта.";
+          }, function (err) {
+            paperBtn.disabled = false;
+            if (note) note.textContent = (err && err.message) || "Бумажная форма недоступна.";
+          });
+        });
+        var requestForm = $('[data-doc-request-form]', box);
+        if (requestForm) requestForm.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var note = $('[data-doc-request-status]', requestForm);
+          var type = $('[data-doc-request-type]', requestForm);
+          var purpose = $('[data-doc-request-purpose]', requestForm);
+          var button = requestForm.querySelector('button[type="submit"]');
+          if (membershipState === "expired") { if (note) note.textContent = "Аккаунт заморожен до продления соглашения; новые запросы недоступны."; return; }
+          if (purpose.value.trim().length < 10) { if (note) note.textContent = "Опишите назначение документа (не короче 10 символов)."; return; }
+          if (button) button.disabled = true;
+          if (note) note.textContent = "Отправляем запрос редакции…";
+          Store.documentRequestCreate(type.value, purpose.value.trim()).then(function () {
+            if (button) button.disabled = false;
+            if (note) note.textContent = "Запрос создан. Ответ редакции появится в этом разделе и придёт на почту.";
+            requestForm.reset();
+            load();
+          }, function (err) {
+            if (button) button.disabled = false;
+            if (note) note.textContent = (err && err.message) || "Не удалось создать запрос.";
+          });
+        });
+      }
+      function load() {
+        if (requestButtonBusy) return;
+        requestButtonBusy = true;
+        Store.documentBank(user.id).then(function (res) {
+          requestButtonBusy = false;
+          render(res);
+        }, function (err) {
+          requestButtonBusy = false;
+          box.innerHTML = '<div class="empty"><h3>Банк не загрузился</h3><p>' +
+            esc((err && err.message) || "Проверьте связь и попробуйте ещё раз.") + '</p>' +
+            '<button class="btn btn--sm btn--ghost" type="button" data-documents-retry>Повторить</button></div>';
+          var retry = $('[data-documents-retry]', box);
+          if (retry) retry.addEventListener("click", load);
+        });
+      }
+      load();
+    }
+
     function mountProfileCard() {
       var box = $("[data-profile-card]", host);
       if (!box || !Store.apiCardStatus) return;
@@ -9107,8 +10436,8 @@
         var percent = Math.min(100, Math.round((published / need) * 100));
         var head = '<div class="pcard__top"><span class="kicker">Пресс-карта автора</span>' + cardStatusBadge(current || {}) + "</div>";
 
-        /* Макет карты в натуральных пропорциях (85,6 × 54 мм): автор видит,
-           что именно получит, ещё до выдачи. Данные — только с сервера. */
+        /* Экранное превью карты в пропорциях 85,6 × 54 мм. Печатный PDF
+           формирует редакция; данные превью приходят только с сервера. */
         var visual =
           '<div class="pcard-visual pcard-visual--' + esc(st) + '" aria-hidden="true">' +
           '<div class="pcard-visual__head">' +
@@ -9132,8 +10461,9 @@
         var steps = [
           ["Оба согласия приняты", processing && distributionOk, "processing"],
           ["Опубликовано " + published + " из " + need, published >= need || !!status.byRole, "posts"],
-          ["Заявка подана", st === "pending" || st === "issued", "card"],
-          ["Карта выдана", st === "issued", "card"],
+          ["Заявка подана", st === "pending" || !!(current && (current.approvedAt || current.issuedAt)), "card"],
+          ["Заявка одобрена", !!(current && (current.approvedAt || current.issuedAt)), "card"],
+          ["Передача зафиксирована", !!(current && (current.handedOverAt || (current.dispatch && current.dispatch.sentAt))), "card"],
         ];
         var stepsHtml =
           '<ol class="pcard-steps">' + steps.map(function (s, i) {
@@ -9148,24 +10478,30 @@
             '<div class="pcard__role">' + esc(current.authorName || "") + " · " +
             esc(regionName(current.authorRegion) || current.authorRegion || "регион не указан") + "</div>" +
             '<div class="pcard__row">' +
-            "<span><b>Выдана</b>" + esc(fmtDate(current.issuedAt)) + "</span>" +
+            "<span><b>Заявка одобрена</b>" + esc(fmtDate(current.approvedAt || current.issuedAt)) + "</span>" +
             "<span><b>Действует до</b>" + esc(fmtDate(current.validUntil)) + "</span>" +
             "<span><b>Публикаций</b>" + published + "</span>" +
             "</div>" +
-            (current.issuePlace ? '<p class="pcard__note">Выдача: ' + esc(current.issuePlace) + "</p>" : "") +
-            (current.dispatch && (current.dispatch.tracking || current.dispatch.sentAt)
-              ? '<p class="pcard__note">Отправлена: ' + esc(fmtDate(current.dispatch.sentAt)) +
+            (current.issuePlace ? '<p class="pcard__note">Согласованное место получения: ' + esc(current.issuePlace) + "</p>" : "") +
+            (current.handedOverAt
+              ? '<p class="pcard__note">Фактически передана лично: ' + esc(fmtDate(current.handedOverAt)) +
+                (current.handedOverPlace ? " · " + esc(current.handedOverPlace) : "") + "</p>"
+              : current.delivery && current.delivery.method === "personal"
+                ? '<p class="pcard__note">Личное вручение редакцией ещё не отмечено.</p>' : "") +
+            (current.dispatch && current.dispatch.sentAt
+              ? '<p class="pcard__note">Передана почте: ' + esc(fmtDate(current.dispatch.sentAt)) +
                 (current.dispatch.tracking ? " · трек-номер " + esc(current.dispatch.tracking) : "") + "</p>"
-              : "");
+              : current.dispatch && current.dispatch.tracking && current.delivery && current.delivery.method === "post"
+                ? '<p class="pcard__note">Трек-номер: ' + esc(current.dispatch.tracking) + ". Отправка ещё не отмечена.</p>" : "");
         } else if (st === "pending") {
           body = '<p class="pcard__note">Заявка отправлена ' + esc(fmtDate(current.createdAt)) +
-            " и ждёт решения редакции. Номер и срок появятся здесь после выдачи.</p>";
+            " и ждёт решения редакции. Номер и срок появятся здесь после одобрения.</p>";
         } else {
           var note = st === "expired" ? "Срок действия карты истёк. Можно подать новую заявку."
             : st === "revoked" ? "Карта отозвана редакцией." + (current && current.note ? " Основание: " + esc(current.note) : "")
             : st === "rejected" ? "Заявку вернули." + (current && current.note ? " Основание: " + esc(current.note) : "")
             : status.byRole ? "Вы в команде проекта: карту можно получить по должности."
-            : "Карта выдаётся по заявке после " + need + " опубликованных материалов.";
+            : "После " + need + " опубликованных материалов индивидуальный автор может подать заявку на карту. Решение принимает редакция.";
           body =
             '<p class="pcard__note">' + note + "</p>" +
             '<div class="pcard__progress"><b>' + published + " из " + need + "</b>" +
@@ -9177,27 +10513,32 @@
             "<li>Подайте заявление ниже — решение принимает редакция.</li>" +
             "</ol>";
         }
-        var canPrint = st === "issued" && current && current.number && current.verifyCode;
-        var printLink = canPrint
-          ? '<a class="btn btn--ghost btn--sm" href="' + esc(cardPrintUrl(current)) +
-            '" target="_blank" rel="noopener">Печать карты</a>' +
-            '<button class="btn btn--accent btn--sm" type="button" data-card-pdf>Карта (PDF)</button>' +
-            '<button class="btn btn--sm" type="button" data-card-act>Акт выдачи (PDF)</button>' +
-            '<span class="form__note" data-card-pdf-note role="status" aria-live="polite"></span>'
-          : "";
-        var verifyLink = canPrint
-          ? '<a class="btn btn--ghost btn--sm" href="/verify#n=' + encodeURIComponent(current.number) +
-            "&c=" + encodeURIComponent(current.verifyCode) + '" target="_blank" rel="noopener">Проверить карту</a>'
+        var canVerifyCard = st === "issued" && current && current.number && current.verifyCode;
+        var verifyLink = canVerifyCard
+          ? '<a class="btn btn--ghost btn--sm" href="' + esc(cardVerifyUrl(current)) +
+            '" target="_blank" rel="noopener">Проверить карту онлайн</a>'
           : '<a class="btn btn--ghost btn--sm" href="/verify">Как проверяют карту</a>';
         /* Паспорт карты: показываем всегда — и до выдачи тоже, чтобы было
            видно, что известно редакции, а что появится после решения. */
-        var delivery = current && current.dispatch && (current.dispatch.tracking || current.dispatch.sentAt)
-          ? "Почтой России" + (current.dispatch.tracking ? " · трек " + esc(current.dispatch.tracking) : "")
-          : (current && current.issuePlace ? "Лично: " + esc(current.issuePlace) : "уточняется");
+        var delivery = "не уточнено";
+        if (current && current.delivery && current.delivery.method === "post") {
+          delivery = "Почтой России" + (current.dispatch && current.dispatch.sentAt
+            ? " · отправлена " + esc(fmtDate(current.dispatch.sentAt))
+            : " · отправка не отмечена");
+          if (current.dispatch && current.dispatch.tracking) delivery += " · трек " + esc(current.dispatch.tracking);
+        } else if (current && current.handedOverAt) {
+          delivery = "Лично передана " + esc(fmtDate(current.handedOverAt)) +
+            (current.handedOverPlace ? " · " + esc(current.handedOverPlace) : "");
+        } else if (current && current.delivery && current.delivery.method === "personal") {
+          delivery = "Лично · вручение не отмечено" +
+            (current.issuePlace ? " · согласовано: " + esc(current.issuePlace) : "");
+        } else if (current && current.issuePlace) {
+          delivery = "место согласовано: " + esc(current.issuePlace) + " · факт передачи не отмечен";
+        }
         var basis = status.byRole ? "должность в редакции"
-          : st === "issued" ? "заявка автора"
+          : st === "issued" ? "заявка одобрена"
           : st === "pending" ? "заявка на проверке"
-          : st === "expired" || st === "revoked" ? "карта была выдана"
+          : st === "expired" || st === "revoked" ? "одобрение сохранено в истории"
           : "заявка ещё не подана";
         var dataRows =
           '<dl class="pcard-data">' +
@@ -9205,22 +10546,23 @@
           "<div><dt>Номер карты</dt><dd>" + (current && current.number ? esc(current.number) : "— после выдачи") + "</dd></div>" +
           "<div><dt>Владелец</dt><dd>" + esc((current && current.authorName) || (Store.currentUser() || {}).name || "") + "</dd></div>" +
           "<div><dt>Регион</dt><dd>" + esc(regionName((current && current.authorRegion) || (Store.currentUser() || {}).region) || "не указан") + "</dd></div>" +
-          "<div><dt>Выдана</dt><dd>" + (st === "issued" && current ? esc(fmtDate(current.issuedAt)) : "—") + "</dd></div>" +
-          "<div><dt>Действует до</dt><dd>" + (st === "issued" && current ? esc(fmtDate(current.validUntil)) : "—") + "</dd></div>" +
+          "<div><dt>Заявка одобрена</dt><dd>" + (current && (current.approvedAt || current.issuedAt) ? esc(fmtDate(current.approvedAt || current.issuedAt)) : "—") + "</dd></div>" +
+          "<div><dt>Фактическая передача</dt><dd>" + (current && (current.handedOverAt || (current.dispatch && current.dispatch.sentAt)) ?
+            esc(fmtDate(current.handedOverAt || current.dispatch.sentAt)) : "не отмечена") + "</dd></div>" +
+          "<div><dt>Действует до</dt><dd>" + (current && current.validUntil ? esc(fmtDate(current.validUntil)) : "—") + "</dd></div>" +
           "<div><dt>Основание</dt><dd>" + esc(basis) + "</dd></div>" +
           "<div><dt>Получение</dt><dd>" + delivery + "</dd></div>" +
           "</dl>";
-        var actNote = canPrint
-          ? '<p class="form__note" style="margin-top:10px">Акт выдачи — документ с подписями основателей ' +
-            "Сирика Н. С. и Ильина Б. П.: в нём указано, кто и какую карту получил. Он создаётся для каждой " +
-            "выданной карты и хранится в редакции.</p>"
+        var actNote = canVerifyCard
+          ? '<p class="form__note" style="margin-top:10px">Печатную карту и акт передачи оформляет редакция; акт составляется только после фиксации фактического вручения или отправки. ' +
+            "В кабинете доступна онлайн-проверка статуса; PDF карты здесь не выдаётся.</p>"
           : "";
         box.innerHTML =
           '<div class="pcard pcard--' + esc(st) + '" data-reveal>' + head +
           '<div class="pcard-layout">' +
           '<div class="pcard-layout__visual">' + visual + stepsHtml + "</div>" +
           '<div class="pcard-layout__info">' + dataRows + body +
-          '<div class="pcard__actions">' + printLink + verifyLink +
+          '<div class="pcard__actions">' + verifyLink +
           '<a class="btn btn--ghost btn--sm" href="#card-application">Заявка и статус</a>' +
           '<a class="btn btn--ghost btn--sm" href="/support">Спросить о карте</a></div>' +
           actNote +
@@ -9241,14 +10583,6 @@
           "<p>Отзыв происходит только с основанием, которое видно в этом разделе. Потерянную карту " +
           "перевыпускают через поддержку: старая гасится, номер меняется.</p></details>" +
           "</div></div>";
-        var pdfBtn = $("[data-card-pdf]", box);
-        if (pdfBtn) pdfBtn.addEventListener("click", function () {
-          downloadCardPdf(current.id, pdfBtn, $('[data-card-pdf-note]', box));
-        });
-        var actBtn = $("[data-card-act]", box);
-        if (actBtn) actBtn.addEventListener("click", function () {
-          downloadCardAct(current.id, actBtn, $('[data-card-pdf-note]', box));
-        });
       }
       function failNote(text) {
         box.innerHTML = '<p class="form__note is-error">' + esc(text) +
@@ -9327,7 +10661,8 @@
             "<p>" + esc(ed.about || "Редакция проекта.") + "</p>" +
             '<p class="form__note">Регион: ' + esc(regionName(ed.region) || ed.region || "не указан") +
             " · участников: " + esc(String(ed.members || 0)) + "</p>" +
-            '<a class="link-accent" href="/region?r=' + esc(ed.region || me.region || "moskva") + '">Страница редакции →</a>';
+            '<div class="row" style="gap:12px;flex-wrap:wrap"><a class="link-accent" href="/region?r=' + esc(ed.region || me.region || "moskva") + '">Страница редакции →</a>' +
+            '<a class="link-accent" href="/editorial-admin?editorial=' + esc(ed.id) + '">Рабочее пространство редакции →</a></div>';
           return;
         }
         var pending = (data.applications || []).filter(function (a) { return a.status === "pending"; })[0];
@@ -9379,16 +10714,20 @@
 
           if (current && (current.status === "issued" || current.status === "pending")) {
             body.innerHTML =
-              '<div class="panel"><h3>' + (current.status === "issued" ? "Пресс-карта выдана" : "Заявка отправлена") + "</h3>" +
+              '<div class="panel"><h3>' + (current.status === "issued" ? "Заявка одобрена" : "Заявка отправлена") + "</h3>" +
               (current.status === "issued"
                 ? '<p class="presscard__code" style="font-size:1.1rem">' + esc(current.number || "") + "</p>" +
-                  "<p>Действует до " + esc(fmtDate(current.validUntil)) + ". Продление и отзыв — решение редакции.</p>"
+                  "<p>Одобрена " + esc(fmtDate(current.approvedAt || current.issuedAt)) + "; действует до " + esc(fmtDate(current.validUntil)) + ". Фактическую передачу фиксируем отдельно.</p>"
                 : "<p>Материалов в заявке: " + (current.posts || []).length + ". Редакция рассмотрит её, статус появится здесь.</p>") +
-              (current.issuePlace ? '<p class="form__note">Выдача: ' + esc(current.issuePlace) + "</p>" : "") +
-              (current.dispatch && (current.dispatch.tracking || current.dispatch.sentAt)
-                ? '<p class="form__note">Отправлена: ' + esc(fmtDate(current.dispatch.sentAt)) +
+              (current.issuePlace ? '<p class="form__note">Согласованное место получения: ' + esc(current.issuePlace) + "</p>" : "") +
+              (current.handedOverAt
+                ? '<p class="form__note">Фактически передана лично: ' + esc(fmtDate(current.handedOverAt)) +
+                  (current.handedOverPlace ? " · " + esc(current.handedOverPlace) : "") + "</p>" : "") +
+              (current.dispatch && current.dispatch.sentAt
+                ? '<p class="form__note">Передана почте: ' + esc(fmtDate(current.dispatch.sentAt)) +
                   (current.dispatch.tracking ? " · трек-номер " + esc(current.dispatch.tracking) : "") + "</p>"
-                : "") +
+                : current.dispatch && current.dispatch.tracking
+                  ? '<p class="form__note">Трек-номер: ' + esc(current.dispatch.tracking) + ". Фактическая отправка ещё не отмечена.</p>" : "") +
               '<p class="form__note">Обновлено: ' + esc(fmtDate(current.decidedAt || current.createdAt)) + "</p></div>";
             return;
           }
@@ -9525,11 +10864,9 @@
 
   /* 13. Редактор материала ================================================= */
 
-  /* Ссылка на печать: номер и код с карты. Код — это возможность проверить
-     карту, поэтому в списке участников и в открытых данных его нет. */
-  function cardPrintUrl(card) {
-    /* Фрагмент (#) не уходит на сервер и не попадает в Referer: код проверки
-       знает только браузер владельца и сама страница /verify. */
+  /* Ссылка на онлайн-проверку статуса. Код находится только во фрагменте URL:
+     он не уходит в запросе к серверу и не попадает в Referer. */
+  function cardVerifyUrl(card) {
     return "/verify#n=" + encodeURIComponent(card.number || "") +
       "&c=" + encodeURIComponent(card.verifyCode || "");
   }
@@ -9593,16 +10930,18 @@
     });
   }
 
-  /* 6b. Проверка и печать пресс-карты ====================================== */
+  /* 6b. Онлайн-проверка пресс-карты ======================================== */
 
   function initVerify() {
     var form = $("[data-verify-form]");
     var box = $("[data-verify-result]");
-    if (!form || !box || !Store.cardVerify) return;
+    if (!form || !box || (!Store.cardVerify && !Store.documentVerify)) return;
     var numberEl = $("#verify-number");
     var codeEl = $("#verify-code");
+    var kindEl = $("[data-verify-kind]");
     var statusEl = $("[data-verify-status]");
     var submit = $("[data-verify-submit]");
+    if (kindEl && param("type") === "document") kindEl.value = "document";
 
     var STATUS = {
       issued: { label: "Действует", cls: "ok", text: "Карта действует. Данные ниже совпадают с тем, что напечатано на карте." },
@@ -9612,34 +10951,10 @@
       rejected: { label: "Отказано", cls: "bad", text: "По заявке на карту отказано, карта не выдавалась." },
     };
 
-    function face(card, code) {
-      return '<div class="pcard-print">' +
-        '<div class="pcard-print__side pcard-print__face">' +
-        '<div class="pcard-print__brand">Смена контента</div>' +
-        '<div class="pcard-print__kind">Пресс-карта автора</div>' +
-        '<div class="pcard-print__name">' + esc(card.authorName || "") + "</div>" +
-        '<div class="pcard-print__meta">' +
-        esc(regionName(card.authorRegion) || card.authorRegion || "") +
-        (card.authorRole ? " · " + esc(card.authorRole) : "") + "</div>" +
-        '<div class="pcard-print__foot"><span>№ ' + esc(card.number || "") + "</span>" +
-        "<span>до " + esc(fmtDate(card.validUntil)) + "</span></div>" +
-        "</div>" +
-        '<div class="pcard-print__side pcard-print__back">' +
-        "<p>Карта подтверждает сотрудничество с проектом «Смена контента». " +
-        "Не является удостоверением журналиста зарегистрированного СМИ и не даёт " +
-        "права на доступ на закрытые мероприятия.</p>" +
-        "<p><b>Проверка:</b> smenakontenta.ru/verify<br>" +
-        "<b>Номер:</b> " + esc(card.number || "") + "<br>" +
-        "<b>Код:</b> " + esc(code || "") + "</p>" +
-        "<p><b>Выдана:</b> " + esc(fmtDate(card.issuedAt)) +
-        " · <b>Действует до:</b> " + esc(fmtDate(card.validUntil)) + "</p>" +
-        "</div></div>";
-    }
-
-    function draw(card, code) {
+    function draw(card) {
       var state = STATUS[card.status] || { label: card.status || "неизвестно", cls: "wait", text: "" };
-      var head = '<div class="verify-result verify-result--' + esc(state.cls) + ' no-print">' +
-        '<div><span class="kicker">Результат проверки</span><h2>' + esc(state.label) + "</h2>" +
+      var head = '<div class="verify-result verify-result--' + esc(state.cls) + '">' +
+        '<div><span class="kicker">Результат проверки карты</span><h2>' + esc(state.label) + "</h2>" +
         "<p>" + esc(state.text) + "</p></div>" +
         '<div class="verify-result__meta">' +
         "<span><b>Номер</b>" + esc(card.number || "") + "</span>" +
@@ -9648,49 +10963,84 @@
         "<span><b>Действует до</b>" + esc(fmtDate(card.validUntil)) + "</span>" +
         (card.revokedAt ? "<span><b>Отозвана</b>" + esc(fmtDate(card.revokedAt)) + "</span>" : "") +
         "</div></div>";
-      var printable = card.status === "issued"
-        ? face(card, code) +
-          '<div class="verify-actions no-print">' +
-          '<button class="btn btn--accent" type="button" data-verify-print>Печать карты</button>' +
-          '<p class="form__note">Печатайте в масштабе 100 % на плотной бумаге и вырежьте ' +
-          "обе стороны. Если принтер предлагает «по размеру страницы» — отключите это.</p></div>"
-        : '<p class="form__note no-print">Печать доступна только для действующей карты.</p>';
+      var note = card.status === "issued"
+        ? '<p class="verify-result__notice">Печатный экземпляр пресс-карты оформляет и выдаёт редакция проекта.</p>'
+        : "";
       box.hidden = false;
-      box.innerHTML = head + printable;
-      var printBtn = $("[data-verify-print]", box);
-      if (printBtn) printBtn.addEventListener("click", function () { window.print(); });
+      box.innerHTML = head + note;
     }
 
-    function check(number, code) {
+    function drawDocument(result) {
+      var doc = result.document || {};
+      var revoked = result.status === "revoked";
+      var expired = result.status === "expired" || (!!doc.expiresAt && Date.parse(doc.expiresAt) < Date.now());
+      var invalid = result.valid === false && !revoked && !expired;
+      var state = revoked
+        ? { label: "Отозван", cls: "bad", text: "Запись о документе найдена, но документ отозван." }
+        : expired
+          ? { label: "Срок истёк", cls: "bad", text: "Номер и код совпали, контрольная сумма PDF проверена; указанный в документе срок закончился." }
+          : invalid
+            ? { label: "Не действует", cls: "bad", text: "Запись найдена, но документ не отмечен как действующий." }
+            : { label: "Запись подтверждена", cls: "ok", text: "Номер и код совпали; контрольная сумма сохранённого PDF проверена." };
+      var html = '<div class="verify-result verify-result--' + state.cls + '">' +
+        '<div><span class="kicker">Результат проверки PDF</span><h2>' + esc(state.label) + '</h2><p>' + esc(state.text) + '</p></div>' +
+        '<div class="verify-result__meta">' +
+        '<span><b>Номер</b>' + esc(doc.number || "") + '</span>' +
+        '<span><b>Документ</b>' + esc(doc.title || doc.type || "Документ проекта") + '</span>' +
+        (doc.ownerName ? '<span><b>Владелец</b>' + esc(doc.ownerName) + '</span>' : "") +
+        (doc.issuedAt ? '<span><b>Создан</b>' + esc(fmtDate(doc.issuedAt)) + '</span>' : "") +
+        (doc.expiresAt ? '<span><b>Срок</b>' + esc(fmtDate(doc.expiresAt)) + '</span>' : "") +
+        (doc.revokedAt ? '<span><b>Отозван</b>' + esc(fmtDate(doc.revokedAt)) + '</span>' : "") +
+        '</div></div>' +
+        (doc.revocationReason ? '<p class="verify-result__notice">Основание отзыва: ' + esc(doc.revocationReason) + '</p>' : "") +
+        '<p class="verify-result__notice">Эта проверка не удостоверяет внешние подписи, полномочия подписанта или юридическую силу документа.</p>';
+      box.hidden = false;
+      box.innerHTML = html;
+    }
+
+    function check(number, code, kind) {
+      var documentMode = kind === "document";
+      var verify = documentMode ? Store.documentVerify : Store.cardVerify;
+      if (typeof verify !== "function") {
+        statusEl.textContent = documentMode ? "Проверка PDF сейчас недоступна." : "Проверка карты сейчас недоступна.";
+        return;
+      }
       statusEl.textContent = "Проверяем…";
       submit.disabled = true;
-      Store.cardVerify(number, code).then(function (res) {
+      verify(number, code).then(function (res) {
         submit.disabled = false;
         if (!res.found) {
           box.hidden = true;
           box.innerHTML = "";
-          statusEl.textContent = res.error || "Карта не найдена.";
+          statusEl.textContent = res.error || (documentMode ? "Документ не найден." : "Карта не найдена.");
           return;
         }
         statusEl.textContent = "Проверено только что.";
-        draw(res.card || {}, code);
+        if (documentMode) drawDocument(res);
+        else draw(res.card || {});
       }, function (err) {
         submit.disabled = false;
         box.hidden = true;
         box.innerHTML = "";
-        statusEl.textContent = (err && err.message) || "Не удалось проверить карту. Попробуйте ещё раз.";
+        statusEl.textContent = (err && err.message) || "Не удалось проверить документ. Попробуйте ещё раз.";
       });
     }
 
+    if (kindEl) kindEl.addEventListener("change", function () {
+      box.hidden = true;
+      box.innerHTML = "";
+      statusEl.textContent = "";
+    });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var number = (numberEl.value || "").trim();
       var code = (codeEl.value || "").trim();
+      var kind = kindEl ? kindEl.value : "card";
       if (!number || !code) {
-        statusEl.textContent = "Нужны и номер, и код с обратной стороны карты.";
+        statusEl.textContent = kind === "document" ? "Нужны номер документа и код из PDF." : "Нужны номер карты и код с обратной стороны.";
         return;
       }
-      check(number, code);
+      check(number, code, kind);
     });
 
     var hash = window.location.hash.replace(/^#/, "");
@@ -9705,7 +11055,7 @@
     });
     if (n) numberEl.value = n;
     if (c) codeEl.value = c;
-    if (n && c) check(n, c);
+    if (n && c) check(n, c, kindEl ? kindEl.value : "card");
   }
 
   function initWrite() {
@@ -9837,7 +11187,7 @@
       "<li>Проверьте факты и имена</li>" +
       "<li>Спросите героев о согласии</li>" +
       "<li>Укажите автора фотографии</li>" +
-      '<li><a href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-1" target="_blank" rel="noopener">Памятка автору (PDF)</a></li>' +
+      '<li><a href="/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-3" target="_blank" rel="noopener">Памятка автору (PDF)</a></li>' +
       "</ul></div>" +
       "</div></form></section>";
 

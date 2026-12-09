@@ -19,6 +19,14 @@ AddDefaultCharset UTF-8
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
+  # Не отдавать служебные каталоги/файлы и dotfiles; исключение — ACME challenge.
+  RewriteRule (^|/)\.(?!well-known(?:/|$)) - [F,L]
+  RewriteRule (^|/)[^/]*(?:~|\.(?:bak|backup|old|orig|save|swp|tmp|log|sql|sqlite[0-9]*|db|dump|zip|tar|tgz|gz|7z|pem|key))$ - [F,L,NC]
+
+  # Медиашкола переехала: короткий, .html-адреса и прямой путь к старому
+  # index.html получают серверный постоянный редирект, а не только JS-переход.
+  RewriteRule ^media-school(?:\.html|/index\.html)?/?$ /school [R=301,L]
+
   # старые адреса вида /about.html навсегда переезжают на /about
   RewriteCond %{REQUEST_URI} !/index\.html$
   RewriteRule ^(.+)\.html$ /$1 [R=301,L]
@@ -43,6 +51,7 @@ AddDefaultCharset UTF-8
   RewriteRule ^profile/?$ /router.php?p=profile [L]
   RewriteRule ^write/?$ /router.php?p=write [L]
   RewriteRule ^admin/?$ /router.php?p=admin [L]
+  RewriteRule ^editorial-admin/?$ /router.php?p=editorial-admin [L]
   RewriteRule ^article/?$ /router.php?p=article [L]
   RewriteRule ^support/?$ /router.php?p=support [L]
   RewriteRule ^founders/?$ /router.php?p=founders [L]
@@ -87,6 +96,8 @@ ErrorDocument 404 /404.html
 
 # Безопасность
 <IfModule mod_headers.c>
+  Header unset X-Powered-By
+  Header always unset X-Powered-By
   # код сайта не кэшируем: после обновления браузер сразу видит новую версию
   <FilesMatch "\.(js|css)$">
     Header set Cache-Control "no-cache, must-revalidate"
@@ -95,10 +106,13 @@ ErrorDocument 404 /404.html
   <FilesMatch "\.(html|pdf)$">
     Header set Cache-Control "no-store, no-cache, must-revalidate"
   </FilesMatch>
-  Header set X-Content-Type-Options "nosniff"
-  Header set Referrer-Policy "strict-origin-when-cross-origin"
-  Header set X-Frame-Options "SAMEORIGIN"
-  Header set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set X-Frame-Options "DENY"
+  Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+  # Inline scripts are limited to the exact static blocks currently used by the
+  # site; generated inline handlers and injected third-party scripts are blocked.
+  Header always set Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; frame-src 'none'; script-src 'self' 'sha256-u4+UO15XAb4zOYd6cFW1j7vzd7Lc1OIKmqettaVrDYo=' 'sha256-ZcaWmtNYBV8tVICF3K+iPxxBN2XzKB1bkQK4gFvA5dk=' 'sha256-cqgoFoLD23LcC6Q9kWSXjU0TWdsSSqAu5Q6eND02hnU=' 'sha256-iMwmAgunial2XTChbxIrrbqu+puSxUmwgZVKqFg7iu8=' 'sha256-frd/GAkaOTy7FFMakNPOrB0OgKrBkXHR8fG4yyC+jro='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:"
   # Показывать сайт только по HTTPS, после того как включён сертификат
   # Header always set Strict-Transport-Security "max-age=15552000; includeSubDomains"
 </IfModule>

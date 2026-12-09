@@ -21,7 +21,7 @@
    ========================================================================== */
 
 window.SC = {
-  build: "2026-11-12-1",
+  build: "2026-11-12-5",
   brand: {
     name: "Смена контента",
     latin: "SMENA",
@@ -74,15 +74,15 @@ window.SC = {
     ],
   },
 
-  /* Документы проекта. Файлы лежат в assets/docs и пересобираются
-     скриптом tools/build-docs.py. Порядок карточек — порядок в этом списке. */
+  /* Документы проекта. Файлы лежат в assets/docs; генераторы разнесены по
+     типам: build-docs.py, build-legal.py и build-consent.py. */
   docs: [
     {
       title: "Согласие на обработку персональных данных",
-      file: "/assets/docs/soglasie-na-obrabotku-pd.pdf?v=2026-11-12-1",
+      file: "/assets/docs/soglasie-na-obrabotku-pd.pdf?v=2026-11-12-4",
       variants: [
-        { label: "14 лет и старше", file: "/assets/docs/soglasie-na-obrabotku-pd.pdf?v=2026-11-12-1", pages: 1 },
-        { label: "Младше 14 лет", file: "/assets/docs/soglasie-na-obrabotku-pd-do-14.pdf?v=2026-11-12-1", pages: 1 },
+        { label: "14 лет и старше", file: "/assets/docs/soglasie-na-obrabotku-pd.pdf?v=2026-11-12-4", pages: 1 },
+        { label: "Младше 14 лет", file: "/assets/docs/soglasie-na-obrabotku-pd-do-14.pdf?v=2026-11-12-4", pages: 1 },
       ],
       pages: 1,
       desc: "Отдельные бланки для авторов от 14 лет и младше 14 лет. Согласие на обработку нужно для работы с данными; для публикации персональных данных автора требуется отдельное согласие на распространение.",
@@ -91,10 +91,10 @@ window.SC = {
     },
     {
       title: "Согласие на распространение персональных данных",
-      file: "/assets/docs/soglasie-na-rasprostranenie-pd.pdf?v=2026-11-12-1",
+      file: "/assets/docs/soglasie-na-rasprostranenie-pd.pdf?v=2026-11-12-4",
       variants: [
-        { label: "14 лет и старше", file: "/assets/docs/soglasie-na-rasprostranenie-pd.pdf?v=2026-11-12-1", pages: 1 },
-        { label: "Младше 14 лет", file: "/assets/docs/soglasie-na-rasprostranenie-pd-do-14.pdf?v=2026-11-12-1", pages: 1 },
+        { label: "14 лет и старше", file: "/assets/docs/soglasie-na-rasprostranenie-pd.pdf?v=2026-11-12-4", pages: 1 },
+        { label: "Младше 14 лет", file: "/assets/docs/soglasie-na-rasprostranenie-pd-do-14.pdf?v=2026-11-12-4", pages: 1 },
       ],
       pages: 1,
       desc: "Отдельные бланки для авторов от 14 лет и младше 14 лет. В форме отдельно отмечается, какие данные и где можно распространять.",
@@ -103,7 +103,7 @@ window.SC = {
     },
     {
       title: "Пресс-кит проекта",
-      file: "/assets/docs/press-kit.pdf?v=2026-11-12-1",
+      file: "/assets/docs/press-kit.pdf?v=2026-11-12-3",
       pages: 5,
       desc: "О проекте в трёх объёмах, аудитория, что уже сделано, правила пресс-карты, форматы сотрудничества и как упоминать проект.",
       tag: "Для партнёров",
@@ -111,7 +111,7 @@ window.SC = {
     },
     {
       title: "Кодекс редакции",
-      file: "/assets/docs/polozhenie-o-redakcii.pdf?v=2026-11-12-1",
+      file: "/assets/docs/polozhenie-o-redakcii.pdf?v=2026-11-12-3",
       pages: 5,
       desc: "Роли, путь материала до публикации, правила проверки фактов, источники, несовершеннолетние герои, персональные данные, исправления, реклама и ИИ.",
       tag: "Основной документ",
@@ -119,7 +119,7 @@ window.SC = {
     },
     {
       title: "Памятка автору",
-      file: "/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-1",
+      file: "/assets/docs/pamyatka-avtoru.pdf?v=2026-11-12-3",
       pages: 2,
       desc: "Как выбрать тему, выстроить текст, оформить цитаты и подписи к фотографиям. Чек-лист перед публикацией.",
       tag: "Для авторов",
@@ -127,7 +127,7 @@ window.SC = {
     },
     {
       title: "Программа медиашколы",
-      file: "/assets/docs/programma-mediashkoly.pdf?v=2026-11-12-1",
+      file: "/assets/docs/programma-mediashkoly.pdf?v=2026-11-12-3",
       pages: 2,
       desc: "Модули, формат занятий, сколько времени нужно и что участник получает на выходе.",
       tag: "Для участников",
@@ -135,7 +135,7 @@ window.SC = {
     },
     {
       title: "Политика конфиденциальности",
-      file: "/assets/docs/politika-konfidencialnosti.pdf?v=2026-11-12-1",
+      file: "/assets/docs/politika-konfidencialnosti.pdf?v=2026-11-12-6",
       pages: 6,
       desc: "Какие данные сайт собирает, зачем они нужны, где хранятся, сколько и как их удалить. Отдельный раздел — про публикацию имени и работ и про площадки проекта.",
       tag: "Обязательный документ",
@@ -143,7 +143,7 @@ window.SC = {
     },
     {
       title: "Пользовательское соглашение",
-      file: "/assets/docs/polzovatelskoe-soglashenie.pdf?v=2026-11-12-1",
+      file: "/assets/docs/polzovatelskoe-soglashenie.pdf?v=2026-11-12-3",
       pages: 4,
       desc: "Правила пользования сайтом и публикации материалов, права авторов на тексты и фотографии, два согласия, правила пресс-карты и ответственность сторон.",
       tag: "Обязательный документ",

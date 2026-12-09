@@ -3,14 +3,28 @@ Options -Indexes
 AddDefaultCharset UTF-8
 
 <IfModule mod_headers.c>
-  Header set X-Content-Type-Options "nosniff"
-  Header set X-Frame-Options "DENY"
-  Header set Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
-  Header set Referrer-Policy "no-referrer"
+  Header unset X-Powered-By
+  Header always unset X-Powered-By
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+  Header always set Referrer-Policy "no-referrer"
 </IfModule>
 
-# Данные лежат в api/data и закрыты отдельным .htaccess
-<FilesMatch "\.(json|tmp|log|txt)$">
+# Даже если api/data/.htaccess не удалось создать, не выдаём fallback-хранилище.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^data(?:/|$) - [F,L]
+</IfModule>
+
+# Данные, скрытые конфиги и резервные копии никогда не выдаются веб-сервером.
+<FilesMatch "(^\.|~$|\.(json|tmp|log|txt|bak|backup|old|orig|save|swp|sql|sqlite[0-9]*|db|dump|zip|tar|tgz|gz|7z|pem|key)$)">
   Require all denied
   Deny from all
 </FilesMatch>
+
+# Очистка обращений предназначена только для cron/CLI, не для HTTP.
+<Files "cleanup-support.php">
+  Require all denied
+  Deny from all
+</Files>

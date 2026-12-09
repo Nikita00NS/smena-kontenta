@@ -27,8 +27,8 @@
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preload" href="/assets/fonts/unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/css/site.css?v=2026-11-12-1">
-  <link rel="stylesheet" href="/assets/css/light.css?v=2026-11-12-1">
+  <link rel="stylesheet" href="/assets/css/site.css?v=2026-11-12-6">
+  <link rel="stylesheet" href="/assets/css/light.css?v=2026-11-12-3">
 </head>
 <body data-page="auth">
   <div data-header></div>
@@ -41,7 +41,7 @@
           <h1>Регистрация<br>автора</h1>
         </div>
         <div class="page-hero__aside">
-          <p class="lead">Аккаунт нужен, чтобы публиковать материалы. Регистрация занимает минуту: сразу открывается редактор, а пресс-карта с номером выдаётся после пяти публикаций.</p>
+          <p class="lead">Аккаунт нужен, чтобы отправлять материалы в редакцию. Регистрация занимает минуту: после проверки и публикации пяти материалов индивидуальный автор может подать заявку на пресс-карту. Решение принимает редакция.</p>
         </div>
       </div>
     </section>
@@ -66,7 +66,7 @@
               </div>
               <div class="field">
                 <label for="r-pass">Пароль</label>
-                <input id="r-pass" name="pass" type="password" placeholder="Минимум 6 символов" autocomplete="new-password" required>
+                <input id="r-pass" name="pass" type="password" placeholder="Минимум 8 символов" autocomplete="new-password" required>
               </div>
               <div class="field">
                 <label for="r-region">Ваш регион</label>
@@ -79,13 +79,13 @@
               <label class="check-line">
                 <input type="checkbox" name="agree" value="1" required>
                 <span>Мне 14 лет или больше. Я принимаю
-                  <a href="/assets/docs/polzovatelskoe-soglashenie.pdf?v=2026-11-12-1" target="_blank" rel="noopener">пользовательское соглашение</a>
-                  и <a href="/assets/docs/politika-konfidencialnosti.pdf?v=2026-11-12-1" target="_blank" rel="noopener">политику конфиденциальности</a>.</span>
+                  <a href="/assets/docs/polzovatelskoe-soglashenie.pdf?v=2026-11-12-3" target="_blank" rel="noopener">пользовательское соглашение</a>
+                  и <a href="/assets/docs/politika-konfidencialnosti.pdf?v=2026-11-12-5" target="_blank" rel="noopener">политику конфиденциальности</a>.</span>
               </label>
               <div class="auth-error is-hidden" data-register-error></div>
-              <p class="recovery__note" style="color:var(--muted)">После регистрации вы увидите код
-                восстановления — сохраните его. Плюс на почту придёт код подтверждения адреса:
-                он нужен, чтобы письма с кодами доходили именно вам.</p>
+              <p class="recovery__note" style="color:var(--muted)">После регистрации аккаунт будет ждать подтверждения:
+                введите шестизначный код из письма в кабинете, чтобы активировать его. Без подтверждения заявки и другие действия закрыты.
+                Код восстановления сохраните отдельно — он нужен для возврата доступа.</p>
               <button class="btn btn--accent btn--block" type="submit">Создать аккаунт</button>
               <p class="form__note" style="margin-top:12px">Аккаунт один на все устройства: вошли на телефоне — он открывается и на компьютере. Почта и пароль — единственный способ входа, соцсети не нужны.</p>
             </form>
@@ -107,9 +107,29 @@
             <button class="auth-link" type="button" data-recovery-open>Забыли пароль?</button>
 
             <div class="recovery is-hidden" data-recovery-panel>
-              <p class="recovery__lead">Доступ возвращается по коду восстановления: он выдаётся
-                при регистрации, а если почта проекта подключена — приходит письмом по заявке.
-                Кода нет совсем? Оставьте заявку, редакция выдаст его вручную.</p>
+              <p class="recovery__lead">Сначала запросите одноразовую ссылку на почту: она действует 30 минут и после смены пароля сгорает. Если письмо недоступно, ниже можно использовать сохранённый код или обратиться в редакцию.</p>
+
+              <form class="recovery__form" data-recovery-link-request novalidate>
+                <div class="field">
+                  <label for="r-link-email">Почта аккаунта</label>
+                  <input id="r-link-email" name="email" type="email" placeholder="you@example.ru" autocomplete="email" required>
+                </div>
+                <div class="auth-error is-hidden" data-recovery-link-request-error></div>
+                <button class="btn btn--accent btn--block" type="submit">Отправить одноразовую ссылку</button>
+                <p class="recovery__note" data-recovery-link-request-note></p>
+              </form>
+
+              <form class="recovery__form is-hidden" data-recovery-link-reset novalidate>
+                <p class="recovery__lead">Ссылка проверена. Задайте новый пароль — прежние сессии будут закрыты.</p>
+                <div class="field">
+                  <label for="r-link-pass">Новый пароль</label>
+                  <input id="r-link-pass" name="pass" type="password" autocomplete="new-password" minlength="8" required>
+                </div>
+                <div class="auth-error is-hidden" data-recovery-link-reset-error></div>
+                <button class="btn btn--accent btn--block" type="submit">Сменить пароль и войти</button>
+              </form>
+
+              <div class="recovery__divider"><span>или ввести код</span></div>
 
               <form class="recovery__form" data-recovery-reset novalidate>
                 <div class="field">
@@ -122,7 +142,7 @@
                 </div>
                 <div class="field">
                   <label for="r-pass">Новый пароль</label>
-                  <input id="r-pass" name="pass" type="password" placeholder="Не короче шести символов" autocomplete="new-password">
+                  <input id="r-pass" name="pass" type="password" placeholder="Не короче восьми символов" autocomplete="new-password">
                 </div>
                 <div class="auth-error is-hidden" data-recovery-error></div>
                 <button class="btn btn--block" type="submit">Сменить пароль и войти</button>
@@ -168,11 +188,11 @@
 
   <div data-footer></div>
 
-  <script src="/assets/js/data.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/map-data.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/store.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/i18n.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/seasonal.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/app.js?v=2026-11-12-1"></script>
-<script>/* smena-v-check */(function(){if(location.protocol==="file:")return;function go(f){try{if(sessionStorage.getItem("smena-v")===f)return;sessionStorage.setItem("smena-v",f);var u=new URL(location.href);u.searchParams.set("v",f);location.replace(u.href)}catch(e){}}function ck(){try{if(!window.SC||!window.SC.build)return false;if(typeof fetch!=="function")return true;fetch("/assets/js/data.js?v=2026-11-12-1"+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/build\s*:\s*"([^"]+)"/);if(m&&m[1]&&m[1]!==window.SC.build)go(m[1])}).catch(function(){});return true}catch(e){return true}}var n=0;(function w(){if(ck()||++n>20)return;setTimeout(w,150)})()})();</script></body>
+  <script src="/assets/js/data.js?v=2026-11-12-5"></script>
+  <script src="/assets/js/map-data.js?v=2026-11-12-3"></script>
+  <script src="/assets/js/store.js?v=2026-11-12-7"></script>
+  <script src="/assets/js/i18n.js?v=2026-11-12-3"></script>
+  <script src="/assets/js/seasonal.js?v=2026-11-12-3"></script>
+  <script src="/assets/js/app.js?v=2026-11-12-14"></script>
+<script>/* smena-v-check */(function(){if(location.protocol==="file:")return;function go(f){try{if(sessionStorage.getItem("smena-v")===f)return;sessionStorage.setItem("smena-v",f);var u=new URL(location.href);u.searchParams.set("v",f);location.replace(u.href)}catch(e){}}function ck(){try{if(!window.SC||!window.SC.build)return false;if(typeof fetch!=="function")return true;fetch("/assets/js/data.js?v=2026-11-12-5"+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/build\s*:\s*"([^"]+)"/);if(m&&m[1]&&m[1]!==window.SC.build)go(m[1])}).catch(function(){});return true}catch(e){return true}}var n=0;(function w(){if(ck()||++n>20)return;setTimeout(w,150)})()})();</script></body>
 </html>

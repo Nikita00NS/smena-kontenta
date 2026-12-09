@@ -19,7 +19,7 @@ const engine = parser.create({
 
 let files = process.argv.slice(2);
 if (!files.length) {
-  files = ["api/index.php", "api/smtp.php"].concat(
+  files = ["api/index.php", "api/smtp.php", "api/cleanup-support.php", "tools/cleanup-support.php"].concat(
     fs.readdirSync(path.resolve(__dirname, "..", "..", "api", "lib"))
       .filter((name) => name.endsWith(".php"))
       .sort()

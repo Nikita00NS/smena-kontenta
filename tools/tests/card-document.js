@@ -1,8 +1,6 @@
-/* Кабинет: действующая пресс-карта даёт печать, PDF и показывает отправку.
-
-   Подменяем только статус карты и ответ card-pdf; остальной сервер недоступен.
-   Ловим ошибки вёрстки строк кабинета и проверяем, что кнопка PDF действительно
-   запрашивает файл и запускает скачивание.
+/* Кабинет автора: карта остаётся экранной справкой, физическую печать делает редакция.
+   Проверяем раздельные даты одобрения и фактической передачи, а также отсутствие
+   кнопок скачивания карты и акта у владельца.
    Запуск: node tools/tests/card-document.js */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -35,12 +33,16 @@ const CARD = {
   authorName: "Проверка Карты",
   authorRegion: "moskva",
   authorRole: "Автор текстов",
+  approvedAt: "2026-11-01T00:00:00Z",
   issuedAt: "2026-11-01T00:00:00Z",
+  handedOverAt: "",
+  handedOverPlace: "",
   validUntil: "2027-11-01T00:00:00Z",
   createdAt: "2026-10-20T00:00:00Z",
   decidedAt: "2026-11-01T00:00:00Z",
-  dispatch: { tracking: "12345678901234", sentAt: "2026-11-02T00:00:00Z" },
-  delivery: { method: "post" },
+  delivery: { method: "personal" },
+  issuePlace: "Москва, редакция",
+  dispatch: { tracking: "", sentAt: "" },
   posts: [],
   history: [],
 };
@@ -64,7 +66,6 @@ const CARD = {
   </script>`;
   html = html.replace(/<script>\n\/\* =+\n   СМЕНА КОНТЕНТА — логика/, override + "\n<script>\n/* ============================================================================\n   СМЕНА КОНТЕНТА — логика");
   if (html.indexOf("Store.apiCardStatus = function") === -1) {
-    /* запасной путь: вставляем перед последним большим скриптом (app.js) */
     const idx = html.lastIndexOf("<script>");
     html = html.slice(0, idx) + override + html.slice(idx);
   }
@@ -75,8 +76,6 @@ const CARD = {
     beforeParse(w) {
       w.scrollTo = () => {};
       w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-      w.URL.createObjectURL = () => "blob:card-pdf";
-      w.URL.revokeObjectURL = () => {};
       w.localStorage.setItem("smena_token_v1", "probe-token");
       w.localStorage.setItem("smena_user_v1", JSON.stringify({
         id: "u_probe", name: "Проверка Карты", email: "probe@example.ru",
@@ -84,22 +83,7 @@ const CARD = {
       }));
       w.localStorage.setItem("smena_consent_v1", JSON.stringify({ status: "approved", kind: "processing" }));
       w.localStorage.setItem("smena_consent_distribution_v1", JSON.stringify({ status: "approved", kind: "distribution" }));
-      w.document.addEventListener("click", (e) => {
-        const a = e.target && e.target.closest ? e.target.closest("a[download]") : null;
-        if (a) { w.__download = { href: a.href, filename: a.download }; e.preventDefault(); }
-      }, true);
-      w.fetch = (url, opts) => {
-        let body = {};
-        try { body = JSON.parse((opts && opts.body) || "{}"); } catch (e) {}
-        if (body.action === "card-pdf") {
-          w.__pdfRequest = body;
-          return Promise.resolve({ json: () => Promise.resolve({
-            ok: true, mime: "application/pdf", filename: "press-karta-2026-0042.pdf",
-            data: Buffer.from("%PDF-1.4 test").toString("base64"),
-          }) });
-        }
-        return Promise.resolve({ json: () => Promise.resolve({ ok: false, offline: true, error: "Нет связи с сервером." }) });
-      };
+      w.fetch = () => Promise.resolve({ json: () => Promise.resolve({ ok: false, offline: true, error: "Нет связи с сервером." }) });
     },
   });
 
@@ -108,24 +92,23 @@ const CARD = {
   const box = doc.querySelector("[data-profile-card]");
   check(!errors.length, "кабинет с действующей картой открывается без ошибок", errors.slice(0, 3));
   check(!!box && /СК-2026-0042/.test(box.textContent), "номер действующей карты показан");
-  const print = box && box.querySelector('a[href^="/verify#"]');
-  check(!!print && /n=/.test(print.getAttribute("href")) && /c=ABCD2345/.test(print.getAttribute("href")),
-    "ссылка печати ведёт на /verify с номером и кодом во фрагменте");
-  check(!!print && print.getAttribute("href").indexOf("?") === -1, "код проверки не попадает в query URL");
-  const pdfBtn = box && box.querySelector("[data-card-pdf]");
-  check(!!pdfBtn && /Карта \(PDF\)/.test(pdfBtn.textContent), "кнопка скачивания PDF есть");
-  check(!!box.querySelector("[data-card-act]"), "рядом кнопка акта выдачи");
-  check(/Отправлена:/.test(box.textContent) && /12345678901234/.test(box.textContent),
-    "дата отправки и трек-номер видны владельцу");
-  if (pdfBtn) {
-    pdfBtn.click();
-    await new Promise((r) => setTimeout(r, 400));
-    check(dom.window.__pdfRequest && dom.window.__pdfRequest.id === CARD.id, "кнопка запрашивает PDF своей карты");
-    check(dom.window.__download && dom.window.__download.filename === "press-karta-2026-0042.pdf",
-      "PDF скачивается с именем файла от сервера", dom.window.__download);
-    const note = box.querySelector("[data-card-pdf-note]");
-    check(note && /PDF сохранён/.test(note.textContent), "после скачивания кабинет сообщает об успехе");
-  }
+  check(/Заявка одобрена/.test(box.textContent) && /1 ноября 2026/.test(box.textContent),
+    "в кабинете показана дата одобрения заявки");
+  check(/Фактическая передача/.test(box.textContent) && /не отмечена/.test(box.textContent),
+    "одобрение не выдаётся за фактическое вручение");
+  check(/Личное вручение редакцией ещё не отмечено/.test(box.textContent),
+    "статус личной передачи отображается отдельно");
+  const verify = box && box.querySelector('a[href^="/verify#"]');
+  check(!!verify && /n=/.test(verify.getAttribute("href")) && /c=ABCD2345/.test(verify.getAttribute("href")),
+    "автору доступна ссылка на онлайн-проверку с кодом во фрагменте URL");
+  check(!!verify && verify.getAttribute("href").indexOf("?") === -1,
+    "код проверки не попадает в query URL");
+  check(!box.querySelector("[data-card-pdf], [data-card-act], a[download]"),
+    "в кабинете нет скачивания PDF карты или акта");
+  check(!Array.from(box.querySelectorAll("button, a")).some((el) => /печать карты|акт передачи|скачать pdf/i.test(el.textContent)),
+    "в кабинете нет действий печати карты");
+  check(/PDF карты здесь не выдаётся/.test(box.textContent),
+    "кабинет поясняет, что печатный файл остаётся у редакции");
   dom.window.close();
 
   console.log("\n=== ИТОГ ===");
