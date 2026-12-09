@@ -47,6 +47,12 @@ function check(name, cond, extra) {
         data_writable: true, uploads_writable: true, mail_configured: true, rate_entries: 0,
       });
     };
+    Store.whoami = function () { return Promise.resolve({ ok: true, user: { access: "Директор" }, accounts: 3 }); };
+    Store.editorialControlList = function () { return Promise.resolve({ ok: true, editorials: [] }); };
+    Store.documentRequestQueue = function () { return Promise.resolve({ ok: true, requests: [], documents: [] }); };
+    Store.editorialQueue = function () { return Promise.resolve({ ok: true, items: [] }); };
+    Store.aiStatus = function () { return Promise.resolve({ ok: true, ai: { ready: false, hasKey: false } }); };
+    Store.schoolCalendar = function () { return Promise.resolve({ ok: true, events: [] }); };
     Store.usersList = function () {
       return Promise.resolve({
         users: [
@@ -181,7 +187,7 @@ function check(name, cond, extra) {
 
   check("боковая навигация с иконками", !!doc.querySelector(".admin-layout .admin-tabs"));
   const tabs = Array.from(doc.querySelectorAll("[data-admin-tab]"));
-  check("десять разделов (школа — платформа)", tabs.length === 10, tabs.length);
+  check("одиннадцать разделов (включая банк документов)", tabs.length === 11, tabs.length);
   check("у разделов есть иконки", tabs.every((t) => t.querySelector("svg")));
   check("у разделов есть бейджи", tabs.every((t) => t.querySelector("[data-admin-badge]")));
 
@@ -312,7 +318,7 @@ function check(name, cond, extra) {
   check("принятую заявку можно зачислить", !!doc.querySelector('[data-panel="school"] [data-enroll]'));
   const panelText = doc.querySelector('[data-panel="school"]').textContent;
   check("ученики набора с прогрессом видны", /Ученики набора/.test(panelText) && /Марина Съёмкина/.test(panelText) &&
-    /2\/2/.test(panelText) && /курс пройден/.test(panelText));
+    /2\/2/.test(panelText) && /задания пройдены/.test(panelText));
   check("кнопка выпуска у набравшего курс есть",
     !!doc.querySelector('[data-panel="school"] [data-sch-grad="u_s1"]'));
   check("кнопка приглашения на набор есть", !!doc.querySelector('[data-panel="school"] [data-sch-invite]'));

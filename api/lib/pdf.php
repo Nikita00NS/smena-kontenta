@@ -114,10 +114,12 @@ class SmenaPdf {
     /* JPEG-сканы (подписи, печати). Данные вставляются как есть, DCTDecode. */
     public function image($xMm, $yMm, $wMm, $jpegBytes) {
         $size = pdf_jpeg_size($jpegBytes);
-        if (!$size) throw new RuntimeException('Не удалось прочитать JPEG.');
+        if (!$size || !in_array($size[2], array(1, 3), true)) {
+            throw new RuntimeException('Поддерживается только JPEG в оттенках серого или RGB.');
+        }
         $tag = 'Im' . (count($this->images) + 1);
         $this->images[] = array('tag' => $tag, 'data' => $jpegBytes,
-            'w' => $size[0], 'h' => $size[1]);
+            'w' => $size[0], 'h' => $size[1], 'components' => $size[2]);
         $hMm = $wMm * $size[1] / max(1, $size[0]);
         $this->op(sprintf("q\n%.3F 0 0 %.3F %.3F %.3F cm\n/%s Do\nQ",
             pdf_mm($wMm), pdf_mm($hMm), pdf_mm($xMm), pdf_mm($yMm), $tag));
@@ -302,8 +304,9 @@ class SmenaPdf {
             foreach ($imageIds as $tag => $id) $parts[] = '/' . $tag . ' ' . $id . ' 0 R';
             $xobjects = ' /XObject << ' . implode(' ', $parts) . ' >>';
             foreach ($this->images as $img) {
+                $colorSpace = $img['components'] === 1 ? '/DeviceGray' : '/DeviceRGB';
                 $objects[$imageIds[$img['tag']]] = '<< /Type /XObject /Subtype /Image /Width ' .
-                    $img['w'] . ' /Height ' . $img['h'] . ' /ColorSpace /DeviceRGB ' .
+                    $img['w'] . ' /Height ' . $img['h'] . ' /ColorSpace ' . $colorSpace . ' ' .
                     "/BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($img['data']) .
                     " >>\nstream\n" . $img['data'] . "\nendstream";
             }
@@ -382,10 +385,13 @@ function pdf_jpeg_size($data) {
         $seg = (ord($data[$i + 2]) << 8) | ord($data[$i + 3]);
         if ($seg < 2) break;
         $isSof = ($marker >= 0xC0 && $marker <= 0xCF && $marker !== 0xC4 && $marker !== 0xC8 && $marker !== 0xCC);
-        if ($isSof && $i + 9 <= $len) {
+        if ($isSof && $i + 9 < $len && $seg >= 8) {
             $h = (ord($data[$i + 5]) << 8) | ord($data[$i + 6]);
             $w = (ord($data[$i + 7]) << 8) | ord($data[$i + 8]);
-            if ($w > 0 && $h > 0) return array($w, $h);
+            $components = ord($data[$i + 9]);
+            if ($w > 0 && $h > 0 && $components > 0 && $seg >= 8 + 3 * $components) {
+                return array($w, $h, $components);
+            }
         }
         $i += 2 + $seg;
     }
@@ -407,13 +413,42 @@ function card_region_name($slug) {
 }
 
 function card_pdf_date($iso) {
-    $ts = strtotime((string) $iso);
+    $iso = (string) $iso;
+    /* Даты ручного вручения хранятся как календарный день без времени. */
+    if (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/', $iso, $m)) {
+        return $m[3] . '.' . $m[2] . '.' . $m[1];
+    }
+    $ts = strtotime($iso);
     if ($ts === false) return '—';
     return date('d.m.Y', $ts);
 }
 
+/* Подписи руководителей никогда не лежат в публичных assets/.
+   Рабочая папка: $DATA_DIR/signatures/, вне public_html на хостинге. */
+function card_private_signature_bytes($filename) {
+    global $DATA_DIR;
+    $allowed = array('sign-sirik.jpg', 'sign-ilin.jpg');
+    if (!in_array((string) $filename, $allowed, true) || !isset($DATA_DIR) || !is_string($DATA_DIR) || $DATA_DIR === '') {
+        return null;
+    }
+    $path = $DATA_DIR . DIRECTORY_SEPARATOR . 'signatures' . DIRECTORY_SEPARATOR . $filename;
+    if (!is_file($path) || !is_readable($path)) return null;
+    $length = @filesize($path);
+    if ($length === false || $length < 4 || $length > 5 * 1024 * 1024) return null;
+    $bytes = @file_get_contents($path);
+    if ($bytes === false) return null;
+    $size = pdf_jpeg_size($bytes);
+    if (!$size || !in_array($size[2], array(1, 3), true) || $size[0] > 8000 || $size[1] > 4000) return null;
+    return $bytes;
+}
+
 /* Две стороны карты на одном листе A4 в реальном размере 85,6 × 54 мм. */
 function card_pdf_bytes($card, $verifyCode) {
+    if (function_exists('dv_require_org_signatures')) dv_require_org_signatures();
+    $signatureScans = array(
+        'sirik' => card_private_signature_bytes('sign-sirik.jpg'),
+        'ilin' => card_private_signature_bytes('sign-ilin.jpg'),
+    );
     $pdf = new SmenaPdf();
     $pdf->addPage(210, 297);
 
@@ -428,7 +463,8 @@ function card_pdf_bytes($card, $verifyCode) {
     $region = card_region_name(isset($card['authorRegion']) ? $card['authorRegion'] : '');
     $role = isset($card['authorRole']) ? (string) $card['authorRole'] : '';
     $meta = trim($region . ($role !== '' ? ' · ' . $role : ''));
-    $issued = card_pdf_date(isset($card['issuedAt']) ? $card['issuedAt'] : '');
+    $approvedAt = !empty($card['approvedAt']) ? $card['approvedAt'] : (isset($card['issuedAt']) ? $card['issuedAt'] : '');
+    $approved = card_pdf_date($approvedAt);
     $until = card_pdf_date(isset($card['validUntil']) ? $card['validUntil'] : '');
 
     /* Подписи сторон и метки реза. */
@@ -467,7 +503,19 @@ function card_pdf_bytes($card, $verifyCode) {
     $pdf->text($backX + 5.0, $ty, 6.2, 'Проверка: smenakontenta.ru/verify', 'bold', '111111'); $ty -= 3.4;
     $pdf->text($backX + 5.0, $ty, 6.2, 'Номер: ' . $number, 'regular', '111111'); $ty -= 3.4;
     $pdf->text($backX + 5.0, $ty, 6.2, 'Код: ' . $verifyCode, 'bold', '111111'); $ty -= 4.2;
-    $pdf->text($backX + 5.0, $ty, 6.2, 'Выдана: ' . $issued . ' · Действует до: ' . $until, 'regular', '111111');
+    $pdf->text($backX + 5.0, $ty, 6.2, 'Одобрена: ' . $approved . ' · Действует до: ' . $until, 'regular', '111111');
+
+    /* Две подписи руководителей встроены в макет карты из закрытого хранилища. */
+    $signatureRows = array(
+        array($backX + 5.0, 'Н. Сирик', $signatureScans['sirik']),
+        array($backX + 44.0, 'Б. Ильин', $signatureScans['ilin']),
+    );
+    foreach ($signatureRows as $signatureRow) {
+        $pdf->text($signatureRow[0], $y + 17.0, 4.1, 'Подписал(а) от проекта', 'regular', '555555');
+        $pdf->image($signatureRow[0] + 1.0, $y + 8.0, 15.0, $signatureRow[2]);
+        $pdf->line($signatureRow[0], $y + 7.4, $signatureRow[0] + 32.0, $y + 7.4, '999999', 0.2);
+        $pdf->text($signatureRow[0], $y + 3.4, 4.8, $signatureRow[1], 'bold', '111111');
+    }
 
     /* Инструкция под картами — короткая, без колонтитулов. */
     $pdf->textBlock($left, $y - 12.0, 8.0,
@@ -478,88 +526,123 @@ function card_pdf_bytes($card, $verifyCode) {
 }
 
 /* ============================================================================
-   АКТ ВЫДАЧИ ПРЕСС-КАРТЫ: лист A4 с подписями основателей.
-   Документ фиксирует, кто и какую карту получил. Подписи ставятся от руки
-   при передаче карты; в PDF печатаны расшифровки и поля для подписи.
+   АКТ ПЕРЕДАЧИ ПРЕСС-КАРТЫ: внутренний лист A4 для редакции.
+   Личное вручение и почтовая отправка — разные события и разные формы акта.
+   Факсимиле двух руководителей загружаются только из закрытой папки данных.
    ========================================================================== */
-function card_act_pdf_bytes($card) {
+function card_act_pdf_bytes($card, $docNo = '', $verifyCode = '') {
     $pdf = new SmenaPdf();
     $pdf->addPage(210, 297);
 
     $left = 20.0;
     $width = 170.0;
-    $top = 297.0 - 22.0;
+    $top = 297.0 - 20.0;
 
     $number = isset($card['number']) ? (string) $card['number'] : '';
-    $name = isset($card['authorName']) ? (string) $card['authorName'] : '';
+    if ($docNo === '') $docNo = 'СК-АКТ-' . date('y') . '-' . strtoupper(bin2hex(random_bytes(3)));
+    $delivery = isset($card['delivery']) && is_array($card['delivery']) ? $card['delivery'] : array();
+    $dispatch = isset($card['dispatch']) && is_array($card['dispatch']) ? $card['dispatch'] : array();
+    $postal = isset($delivery['method']) && $delivery['method'] === 'post';
+    $recipient = !empty($delivery['fullName']) ? (string) $delivery['fullName']
+        : (isset($card['authorName']) ? (string) $card['authorName'] : '');
     $region = card_region_name(isset($card['authorRegion']) ? $card['authorRegion'] : '');
-    $issued = card_pdf_date(isset($card['issuedAt']) ? $card['issuedAt'] : '');
+    $approvedAt = !empty($card['approvedAt']) ? $card['approvedAt'] : (isset($card['issuedAt']) ? $card['issuedAt'] : '');
+    $approved = card_pdf_date($approvedAt);
     $until = card_pdf_date(isset($card['validUntil']) ? $card['validUntil'] : '');
-    $code = isset($card['verifyCode']) ? (string) $card['verifyCode'] : '';
+    $handoverDate = card_pdf_date(isset($card['handedOverAt']) ? $card['handedOverAt'] : '');
+    $sentDate = card_pdf_date(isset($dispatch['sentAt']) ? $dispatch['sentAt'] : '');
+    $eventDate = $postal ? $sentDate : $handoverDate;
+    $eventLabel = $postal ? 'Дата передачи почтовому оператору' : 'Дата фактического вручения';
 
-    $pdf->text($left + $width / 2 - 14.0, $top, 15.0, 'АКТ', 'bold', '111111');
-    $y = $top - 7.0;
-    $y = $pdf->textBlock($left, $y, 9.5, 'о выдаче пресс-карты автора проекта «Смена контента»', $width, 4.8, 'regular', '333333', 1) - 6.0;
+    $signatureScans = array(
+        'sirik' => card_private_signature_bytes('sign-sirik.jpg'),
+        'ilin' => card_private_signature_bytes('sign-ilin.jpg'),
+    );
+    if (!$signatureScans['sirik'] || !$signatureScans['ilin']) {
+        throw new RuntimeException('CARD_ACT_SIGNATURES_MISSING');
+    }
 
-    $y = $pdf->textBlock($left, $y, 9.0,
-        'Проект «Смена контента» (г. Москва, сайт smenakontenta.ru), оператор персональных ' .
-        'данных которого — Ильин Борис Павлович (ИНН 784304154610), передал, а указанный ниже ' .
-        'человек получил пресс-карту автора на основании заявки и решения редакции проекта.',
-        $width, 4.6, 'regular', '111111', 6) - 4.0;
+    $brand = 'ПРОЕКТ «СМЕНА КОНТЕНТА»';
+    $brandWidth = $pdf->textWidth($brand, 8.0, 'bold') * 25.4 / 72.0;
+    $pdf->text((210.0 - $brandWidth) / 2.0, $top, 8.0, $brand, 'bold', '555555');
+    $title = $postal ? 'АКТ ПЕРЕДАЧИ ДЛЯ ПОЧТОВОЙ ОТПРАВКИ' : 'АКТ ЛИЧНОЙ ПЕРЕДАЧИ';
+    $titleWidth = $pdf->textWidth($title, 13.0, 'bold') * 25.4 / 72.0;
+    $pdf->text((210.0 - $titleWidth) / 2.0, $top - 10.0, 13.0, $title, 'bold', '111111');
+    $subtitle = 'пресс-карты автора проекта «Смена контента»';
+    $subtitleWidth = $pdf->textWidth($subtitle, 9.5, 'regular') * 25.4 / 72.0;
+    $pdf->text((210.0 - $subtitleWidth) / 2.0, $top - 17.0, 9.5, $subtitle, 'regular', '333333');
+    $pdf->line($left, $top - 21.0, $left + $width, $top - 21.0, '999999', 0.25);
+
+    $pdf->text($left, $top - 28.0, 8.5, 'г. Москва', 'regular', '333333');
+    $pdf->textBlock($left + 72.0, $top - 28.0, 8.2, $eventLabel . ': ' . $eventDate,
+        $width - 72.0, 4.0, 'bold', '111111', 2);
+
+    if ($postal) {
+        $intro = 'Проект «Смена контента» передал пресс-карту почтовому оператору для отправки по адресу, ' .
+            'указанному в заявке. Этот акт подтверждает передачу отправления проектом и не подтверждает ' .
+            'фактическое вручение карты получателю.';
+    } else {
+        $intro = 'Проект «Смена контента» передал, а указанный ниже получатель принял пресс-карту лично. ' .
+            'Подписи сторон подтверждают, что карта фактически вручена и получена в указанную дату.';
+    }
+    $y = $pdf->textBlock($left, $top - 36.0, 9.0, $intro, $width, 4.6, 'regular', '111111', 5) - 5.0;
 
     $rows = array(
-        array('Получатель', $name !== '' ? $name : '—'),
+        array('Получатель', $recipient !== '' ? $recipient : '—'),
         array('Регион', $region !== '' ? $region : '—'),
-        array('Пресс-карта', '№ ' . $number),
-        array('Дата выдачи', $issued),
+        array('Пресс-карта', '№ ' . ($number !== '' ? $number : '—')),
+        array('Номер акта', $docNo),
+        array('Дата одобрения заявки', $approved),
         array('Действует до', $until),
-        array('Проверка карты', 'smenakontenta.ru/verify' . ($code !== '' ? ' · код ' . $code : '')),
+        array('Способ получения', $postal ? 'Почтовая отправка' : 'Лично в Москве'),
     );
+    $rows[] = array('Код проверки', $verifyCode !== '' ? $verifyCode : '—');
+    if ($postal) {
+        $rows[] = array('Дата отправки', $sentDate);
+        if (!empty($dispatch['tracking'])) $rows[] = array('Почтовый идентификатор', (string) $dispatch['tracking']);
+    } else {
+        $rows[] = array('Дата фактической передачи', $handoverDate);
+        $rows[] = array('Место фактической передачи', !empty($card['handedOverPlace']) ? (string) $card['handedOverPlace'] : '—');
+    }
     foreach ($rows as $row) {
-        $pdf->text($left, $y, 9.0, $row[0], 'regular', '555555');
-        $pdf->text($left + 52.0, $y, 9.0, $row[1], 'bold', '111111');
-        $pdf->line($left, $y - 1.6, $left + $width, $y - 1.6, 'DDDDDD', 0.15);
-        $y -= 7.2;
+        $pdf->text($left, $y, 8.5, $row[0], 'regular', '555555');
+        $value = (string) $row[1];
+        $pdf->textBlock($left + 58.0, $y, 8.7, $value, $width - 58.0, 4.0, 'bold', '111111', 3);
+        $pdf->line($left, $y - 2.0, $left + $width, $y - 2.0, 'DDDDDD', 0.15);
+        $lineCount = count($pdf->wrap($value, 8.7, pdf_mm($width - 58.0), 'bold'));
+        $y -= max(7.2, min(15.0, 4.0 * $lineCount + 2.8));
     }
     $y -= 4.0;
+    $notice = $postal
+        ? 'Пресс-карта подтверждает сотрудничество с проектом, но не является удостоверением журналиста ' .
+          'зарегистрированного СМИ. Подписи ниже относятся к передаче отправления проектом; ' .
+          'получение адресатом подтверждается данными почтового оператора.'
+        : 'Пресс-карта подтверждает сотрудничество с проектом, но не является удостоверением журналиста ' .
+          'зарегистрированного СМИ и не даёт права на доступ на закрытые мероприятия.';
+    $y = $pdf->textBlock($left, $y, 8.0, $notice, $width, 4.0, 'regular', '333333', 4) - 9.0;
 
-    $y = $pdf->textBlock($left, $y, 8.0,
-        'Карта подтверждает сотрудничество с проектом, не является удостоверением журналиста ' .
-        'зарегистрированного средства массовой информации и подлежит возврату при отзыве.',
-        $width, 4.0, 'regular', '333333', 3) - 12.0;
-
-    /* Подписи: расшифровка печатается, подпись ставится от руки. Если в
-       assets/img лежат сканы подписей основателей (sign-sirik.jpg и
-       sign-ilin.jpg), они вставляются над линиями автоматически. */
-    $signDir = __DIR__ . '/../../assets/img/';
-    $scan = array();
-    foreach (array('sirik' => 'sign-sirik.jpg', 'ilin' => 'sign-ilin.jpg') as $key => $file) {
-        if (is_readable($signDir . $file)) {
-            $bytes = file_get_contents($signDir . $file);
-            if ($bytes !== false && pdf_jpeg_size($bytes)) $scan[$key] = $bytes;
-        }
-    }
     $signs = array(
-        array('От проекта — оператор персональных данных, сооснователь', 'Ильин Борис Павлович', isset($scan['ilin']) ? $scan['ilin'] : null),
-        array('Карту получил', $name !== '' ? $name : '____________________', null),
+        array('От проекта — основатель и генеральный директор', 'Сирик Никита Сергеевич', $signatureScans['sirik']),
+        array('От проекта — основатель и директор', 'Ильин Борис Павлович', $signatureScans['ilin']),
     );
+    if (!$postal) $signs[] = array('Карту получил(а)', $recipient !== '' ? $recipient : 'Получатель', null);
     foreach ($signs as $sign) {
-        if ($sign[2]) {
-            /* скан подписи над линией: слева от расшифровки */
-            $pdf->image($left + 16.0, $y - 7.0, 30.0, $sign[2]);
+        $pdf->text($left, $y, 8.2, $sign[0], 'regular', '555555');
+        $y -= 11.0;
+        $pdf->text($left, $y, 8.0, 'подпись', 'regular', '777777');
+        $lineY = $y - 1.2;
+        $pdf->line($left + 18.0, $lineY, $left + 92.0, $lineY, '111111', 0.3);
+        if (!empty($sign[2])) {
+            $size = pdf_jpeg_size($sign[2]);
+            $imageWidth = 34.0;
+            if ($size && $imageWidth * $size[1] / $size[0] > 8.0) {
+                $imageWidth = 8.0 * $size[0] / $size[1];
+            }
+            $pdf->image($left + 24.0, $lineY + 0.35, $imageWidth, $sign[2]);
         }
-        $pdf->text($left, $y, 8.5, $sign[0], 'regular', '555555');
-        $y -= 3.6;
-        $pdf->text($left, $y, 9.0, 'подпись', 'regular', '999999');
-        $pdf->line($left + 16.0, $y - 1.2, $left + 88.0, $y - 1.2, '111111', 0.3);
-        $pdf->text($left + 92.0, $y, 9.0, $sign[1], 'bold', '111111');
-        $y -= 12.0;
+        $pdf->textBlock($left + 96.0, $y, 8.7, $sign[1], $width - 96.0, 4.0, 'bold', '111111', 2);
+        $y -= 16.0;
     }
-    $y -= 2.0;
-    $pdf->textBlock($left, $y, 7.5,
-        'Дата составления акта: «____» ______________ 20____ г. Акт хранится в редакции проекта ' .
-        'вместе с заявкой на карту. Электронная отметка о выдаче — в истории карты.',
-        $width, 4.0, 'regular', '555555', 3);
 
     return $pdf->output();
 }
@@ -572,12 +655,7 @@ function card_act_pdf_bytes($card) {
    ========================================================================== */
 
 function person_pdf_sign_line($pdf, $left, &$y, $role, $name, $scanFile, $w) {
-    $scan = null;
-    $signDir = __DIR__ . '/../../assets/img/';
-    if ($scanFile && is_readable($signDir . $scanFile)) {
-        $bytes = file_get_contents($signDir . $scanFile);
-        if ($bytes !== false && pdf_jpeg_size($bytes)) $scan = $bytes;
-    }
+    $scan = $scanFile ? card_private_signature_bytes($scanFile) : null;
     if ($scan) $pdf->image($left + 16.0, $y - 7.0, 30.0, $scan);
     $pdf->text($left, $y, 8.5, $role, 'regular', '555555');
     $y -= 3.6;
@@ -587,7 +665,8 @@ function person_pdf_sign_line($pdf, $left, &$y, $role, $name, $scanFile, $w) {
     $y -= 14.0;
 }
 
-function person_cert_pdf_bytes($user, $number, $until, $published, $by) {
+function person_cert_pdf_bytes($user, $number, $until, $published, $by, $docNo = '', $verifyCode = '') {
+    if (function_exists('dv_require_org_signatures')) dv_require_org_signatures();
     $pdf = new SmenaPdf();
     $pdf->addPage(210, 297);
 
@@ -605,7 +684,7 @@ function person_cert_pdf_bytes($user, $number, $until, $published, $by) {
         }
     }
     $date = card_pdf_date(date('c'));
-    $docNo = 'СК-СП-' . date('y') . '-' . str_pad((string) random_int(1, 9999), 4, '0', STR_PAD_LEFT);
+    if ($docNo === '') $docNo = 'СК-СП-' . date('y') . '-' . strtoupper(bin2hex(random_bytes(3)));
 
     $pdf->text($left + $width / 2 - 30.0, $top, 13.5, 'СПРАВКА', 'bold', '111111');
     $y = $top - 6.5;
@@ -625,7 +704,8 @@ function person_cert_pdf_bytes($user, $number, $until, $published, $by) {
         array('Пресс-карта', $number !== '' ? '№ ' . $number . ($until !== '' ? ' · действует до ' . $until : '') : 'не выдана'),
         array('Номер справки', $docNo),
         array('Дата выдачи', $date),
-        array('Проверка проекта', 'smenakontenta.ru'),
+        array('Код проверки', $verifyCode !== '' ? $verifyCode : '—'),
+        array('Проверка проекта', 'smenakontenta.ru/verify'),
     );
     foreach ($rows as $row) {
         $pdf->text($left, $y, 9.0, $row[0], 'regular', '555555');
@@ -640,15 +720,16 @@ function person_cert_pdf_bytes($user, $number, $until, $published, $by) {
         'smenakontenta.ru/verify. При отзыве карты справка считается недействующей.',
         $width, 4.0, 'regular', '333333', 3) - 14.0;
 
-    person_pdf_sign_line($pdf, $left, $y, 'От проекта — оператор персональных данных, сооснователь',
+    person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и генеральный директор',
+        'Сирик Никита Сергеевич', 'sign-sirik.jpg', $width);
+    person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и директор',
         'Ильин Борис Павлович', 'sign-ilin.jpg', $width);
-    person_pdf_sign_line($pdf, $left, $y, 'Документ подготовил', 
-        isset($by['name']) && $by['name'] !== '' ? $by['name'] : 'Редакция', null, $width);
 
     return $pdf->output();
 }
 
-function person_thanks_pdf_bytes($user, $textValue, $by) {
+function person_thanks_pdf_bytes($user, $textValue, $by, $docNo = '', $verifyCode = '') {
+    if (function_exists('dv_require_org_signatures')) dv_require_org_signatures();
     $pdf = new SmenaPdf();
     $pdf->addPage(210, 297);
 
@@ -658,6 +739,7 @@ function person_thanks_pdf_bytes($user, $textValue, $by) {
 
     $name = isset($user['name']) ? (string) $user['name'] : '';
     $date = card_pdf_date(date('c'));
+    if ($docNo === '') $docNo = 'СК-БЛ-' . date('y') . '-' . strtoupper(bin2hex(random_bytes(3)));
 
     $pdf->text($left + $width / 2 - 42.0, $top, 13.5, 'БЛАГОДАРНОСТЬ', 'bold', '111111');
     $y = $top - 6.5;
@@ -674,18 +756,19 @@ function person_thanks_pdf_bytes($user, $textValue, $by) {
         'России выходят на сайте smenakontenta.ru.',
         $width, 4.2, 'regular', '333333', 3) - 14.0;
 
-    person_pdf_sign_line($pdf, $left, $y, 'От проекта — оператор персональных данных, сооснователь',
+    $y = $pdf->textBlock($left, $y, 7.8, 'Документ ' . $docNo . ' · ' . $date . ' · код проверки: ' . ($verifyCode !== '' ? $verifyCode : '—') . ' · smenakontenta.ru/verify',
+        $width, 3.8, 'regular', '777777', 2) - 4.0;
+    person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и генеральный директор',
+        'Сирик Никита Сергеевич', 'sign-sirik.jpg', $width);
+    person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и директор',
         'Ильин Борис Павлович', 'sign-ilin.jpg', $width);
-    person_pdf_sign_line($pdf, $left, $y, 'Документ подготовил',
-        isset($by['name']) && $by['name'] !== '' ? $by['name'] : 'Редакция', null, $width);
-
-    $pdf->text($left + $width, $top - 58.0, 8.0, $date, 'regular', '777777');
 
     return $pdf->output();
 }
 
 /* Справка об окончании курса медиашколы: ученик, набор, задания, баллы. */
-function school_graduation_pdf_bytes($user, $cohortName, $direction, $passedCount, $totalCount, $points, $by) {
+function school_graduation_pdf_bytes($user, $cohortName, $direction, $passedCount, $totalCount, $points, $by, $docNo = '', $verifyCode = '') {
+    if (function_exists('dv_require_org_signatures')) dv_require_org_signatures();
     $pdf = new SmenaPdf();
     $pdf->addPage(210, 297);
 
@@ -695,7 +778,7 @@ function school_graduation_pdf_bytes($user, $cohortName, $direction, $passedCoun
 
     $name = isset($user['name']) ? (string) $user['name'] : '';
     $date = card_pdf_date(date('c'));
-    $docNo = 'СК-УО-' . date('y') . '-' . str_pad((string) random_int(1, 9999), 4, '0', STR_PAD_LEFT);
+    if ($docNo === '') $docNo = 'СК-УО-' . date('y') . '-' . strtoupper(bin2hex(random_bytes(3)));
 
     $pdf->text($left + $width / 2 - 46.0, $top, 13.5, 'СПРАВКА', 'bold', '111111');
     $y = $top - 6.5;
@@ -716,7 +799,8 @@ function school_graduation_pdf_bytes($user, $cohortName, $direction, $passedCoun
         array('Баллы проекта', (string) $points),
         array('Номер справки', $docNo),
         array('Дата выдачи', $date),
-        array('Проверка проекта', 'smenakontenta.ru'),
+        array('Код проверки', $verifyCode !== '' ? $verifyCode : '—'),
+        array('Проверка проекта', 'smenakontenta.ru/verify'),
     );
     foreach ($rows as $row) {
         $pdf->text($left, $y, 9.0, $row[0], 'regular', '555555');
@@ -731,10 +815,98 @@ function school_graduation_pdf_bytes($user, $cohortName, $direction, $passedCoun
         'можно через поддержку проекта на странице smenakontenta.ru/support, назвав номер документа.',
         $width, 4.0, 'regular', '333333', 3) - 14.0;
 
-    person_pdf_sign_line($pdf, $left, $y, 'От проекта — оператор персональных данных, сооснователь',
+    person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и генеральный директор',
+        'Сирик Никита Сергеевич', 'sign-sirik.jpg', $width);
+    person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и директор',
         'Ильин Борис Павлович', 'sign-ilin.jpg', $width);
-    person_pdf_sign_line($pdf, $left, $y, 'Документ подготовил',
-        isset($by['name']) && $by['name'] !== '' ? $by['name'] : 'Редакция', null, $width);
 
+    return $pdf->output();
+}
+
+/* Соглашение об участии на один год. Онлайн-вариант содержит OTP-подтверждение
+   пользователя и две факсимильные подписи руководителей; бумажный экземпляр
+   намеренно остаётся неподписанным шаблоном. */
+function annual_agreement_pdf_bytes($user, $terms, $docNo, $verifyCode, $signedAt, $expiresAt, $signed) {
+    if ($signed && function_exists('dv_require_org_signatures')) dv_require_org_signatures();
+    $pdf = new SmenaPdf();
+    $pdf->addPage(210, 297);
+    $left = 20.0; $width = 170.0; $top = 273.0;
+    $name = isset($user['name']) ? (string) $user['name'] : '';
+    $date = $signedAt !== '' ? card_pdf_date($signedAt) : card_pdf_date(date('c'));
+
+    $title = 'СОГЛАШЕНИЕ ОБ УЧАСТИИ';
+    $pdf->text($left + 39.0, $top, 13.0, $title, 'bold', '111111');
+    $y = $top - 8.0;
+    $pdf->textBlock($left, $y, 10.0, 'в проекте «Смена контента» · ' . $docNo, $width, 5.0, 'regular', '555555', 2);
+    $y -= 13.0;
+
+    if ($signed) {
+        $pdf->rect($left, $y - 7.0, $width, 13.0, 'EEF5EF', '6C9C78', 0.35);
+        $pdf->text($left + 4.0, $y + 1.0, 8.5, 'ВНУТРЕННЕЕ ПОДПИСАНИЕ ЗАПИСАНО · срок: ' . $date . ' — ' . card_pdf_date($expiresAt), 'bold', '235A32');
+        $pdf->text($left + 4.0, $y - 4.5, 7.3, 'Код отправлен на подтверждённую почту участника; этот способ не является УКЭП.', 'regular', '235A32');
+        $y -= 18.0;
+    } else {
+        $pdf->rect($left, $y - 7.0, $width, 13.0, 'FFF4E8', 'DA8B3C', 0.35);
+        $pdf->text($left + 4.0, $y + 1.0, 8.5, 'НЕ ПОДПИСАНО · форма для печати и подписания от руки', 'bold', '8C4B12');
+        $pdf->text($left + 4.0, $y - 4.5, 7.3, 'Этот файл не активирует договор и не меняет статус аккаунта.', 'regular', '8C4B12');
+        $y -= 18.0;
+    }
+
+    $rows = array(
+        array('Участник', $name !== '' ? $name : '—'),
+        array('Почта аккаунта', isset($user['email']) ? (string) $user['email'] : '—'),
+        array('Срок', '12 месяцев'),
+        array('Номер документа', $docNo),
+    );
+    if ($signed) {
+        $rows[] = array('Подписано', $date . ' · ' . (isset($user['email']) ? (string) $user['email'] : ''));
+        $rows[] = array('Действует до', card_pdf_date($expiresAt));
+        $rows[] = array('Код проверки', $verifyCode);
+    }
+    foreach ($rows as $row) {
+        $pdf->text($left, $y, 8.5, $row[0], 'regular', '555555');
+        $pdf->textBlock($left + 48.0, $y, 8.5, $row[1], $width - 48.0, 4.0, 'bold', '111111', 2);
+        $pdf->line($left, $y - 1.7, $left + $width, $y - 1.7, 'DDDDDD', 0.15);
+        $y -= 7.2;
+    }
+    $y -= 4.0;
+    $clauses = isset($terms['terms']) && is_array($terms['terms']) ? $terms['terms'] : array();
+    foreach ($clauses as $i => $clause) {
+        $y = $pdf->textBlock($left, $y, 8.0, ($i + 1) . '. ' . (string) $clause, $width, 4.0, 'regular', '222222', 4) - 3.0;
+    }
+    $digest = function_exists('dv_agreement_digest') ? dv_agreement_digest($terms) : hash('sha256', json_encode($terms));
+    $y -= 2.0;
+    $pdf->textBlock($left, $y, 7.0,
+        'Версия условий: ' . (isset($terms['version']) ? (string) $terms['version'] : '—') . ' · SHA-256 условий: ' . $digest,
+        $width, 3.5, 'regular', '666666', 2);
+    $y -= 14.0;
+
+    if ($signed) {
+        person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и генеральный директор',
+            'Сирик Никита Сергеевич', 'sign-sirik.jpg', $width);
+        person_pdf_sign_line($pdf, $left, $y, 'От проекта — основатель и директор',
+            'Ильин Борис Павлович', 'sign-ilin.jpg', $width);
+        $pdf->textBlock($left, $y, 8.0, 'Участник: ' . $name . ' · подтверждение одноразовым кодом на подтверждённой почте · ' . $date,
+            $width, 4.0, 'bold', '111111', 2);
+    } else {
+        $pdf->text($left, $y, 8.0, 'От проекта — основатель и генеральный директор', 'regular', '555555'); $y -= 8.0;
+        $pdf->line($left, $y, $left + 84.0, $y, '111111', 0.3);
+        $pdf->text($left + 88.0, $y, 8.5, 'Сирик Никита Сергеевич', 'bold', '111111'); $y -= 17.0;
+        $pdf->text($left, $y, 8.0, 'От проекта — основатель и директор', 'regular', '555555'); $y -= 8.0;
+        $pdf->line($left, $y, $left + 84.0, $y, '111111', 0.3);
+        $pdf->text($left + 88.0, $y, 8.5, 'Ильин Борис Павлович', 'bold', '111111'); $y -= 17.0;
+        $pdf->text($left, $y, 8.0, 'Участник — собственноручная подпись и дата', 'regular', '555555'); $y -= 8.0;
+        $pdf->line($left, $y, $left + 84.0, $y, '111111', 0.3);
+        $pdf->text($left + 88.0, $y, 8.5, $name, 'bold', '111111');
+    }
+    if (!$signed) {
+        $pdf->textBlock($left, 21.0, 7.2,
+            'Форма не подписана. Адрес центрального аппарата не указан: он не был предоставлен. Электронный вариант использует внутреннее подтверждение кодом и не является УКЭП.',
+            $width, 3.5, 'regular', '666666', 3);
+    } else {
+        $pdf->textBlock($left, 21.0, 7.0,
+            'Проверка: smenakontenta.ru/verify · номер и код указаны выше. Внутреннее подтверждение кодом не является УКЭП; юридические последствия этого процесса отдельно не оценены.',
+            $width, 3.5, 'regular', '666666', 3);
+    }
     return $pdf->output();
 }

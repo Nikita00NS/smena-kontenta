@@ -31,13 +31,8 @@ const MAX_BODY_CHARS = 200000;   // потолок на текст одного 
 const MAX_POSTS = 2000;          // сколько материалов храним
 const RATE_LIMIT = 25;           // отправок с одного адреса в час
 
-/* Пароль редакции в коде НЕ хранится. При первом запуске на сервере
-   генерируется случайный, а его значение один раз записывается в
-   smena-data/BOOTSTRAP-PAROL.txt — папка лежит вне public_html, из браузера
-   файл недоступен. Константа ниже нужна только для предупреждения
-   «вы всё ещё на стандартном пароле» и в проверке доступа не участвует. */
-const KNOWN_DEFAULT_EDITOR_PASSWORD = 'Redakcia-Smena-2026';
-
+/* Пароль редакции не хранится в коде. При первом запуске на сервере
+   создаётся случайный пароль; файл выдачи хранится в закрытой папке данных. */
 /* ---------------------------------------------------------------------------
    Где лежат данные: users.json, mail.json, cards.json и остальное.
 
@@ -88,6 +83,9 @@ function require_verified($user) {
    В ответе указываем, какого именно документа не хватает. */
 function require_consent($dir, $user) {
     require_verified($user);
+    if (function_exists('dv_membership_active') && !dv_membership_active($user)) {
+        fail('Срок годового соглашения истёк. Авторские действия приостановлены; откройте кабинет → Банк документов и подпишите новое соглашение или обратитесь в редакцию.', 403);
+    }
     $consent = consent_of_user($dir, $user['id'], 'processing');
     if (!$consent || (isset($consent['status']) ? $consent['status'] : '') !== 'approved') {
         respond(array('ok' => false, 'code' => 403, 'needConsent' => true,
@@ -197,17 +195,20 @@ define('SMENA_API', true);
 require __DIR__ . '/smtp.php';
 /* новые подсистемы: права, резервные копии, журнал баллов */
 require __DIR__ . '/lib/permissions.php';
+require __DIR__ . '/lib/editorial-control.php'; /* отдельные пространства, назначения, выборы, вето */
 require __DIR__ . '/lib/private-media.php';
 require __DIR__ . '/lib/backup.php';
 require __DIR__ . '/lib/points.php';
 require __DIR__ . '/lib/mailer.php';   /* фирменные письма, шаблоны, журнал доставки */
 require __DIR__ . '/lib/imap.php';     /* чтение почты с ящиков домена */
 require __DIR__ . '/lib/mailbox.php';  /* ящики домена: чтение, отправка, шаблоны */
+require __DIR__ . '/lib/support-retention.php'; /* удаление закрытых обращений по сроку хранения */
 require __DIR__ . '/lib/tasks.php';    /* задачи команды: сотрудники, редакция, основатели */
 require __DIR__ . '/lib/ai.php';       /* ИИ-помощник писем: только бесплатные тарифы */    /* задачи команды: сотрудники, редакция, основатели */
 require __DIR__ . '/lib/hiring.php';   /* приём в команду: тест, чек-лист, согласование */
 require __DIR__ . '/lib/school.php';   /* медиашкола: заявка → решение редакции */
-require __DIR__ . '/lib/pdf.php';      /* PDF пресс-карты: встроенный шрифт, без Composer */
+require __DIR__ . '/lib/pdf.php';      /* PDF пресс-карты и служебных документов: встроенный шрифт, без Composer */
+require __DIR__ . '/lib/document-vault.php'; /* закрытый банк документов, заявки и годовое соглашение */
 
 function action() {
     if (isset($_GET['action'])) return (string) $_GET['action'];
@@ -246,15 +247,18 @@ function slen($value) {
 }
 
 /* Адрес клиента для лимитов. X-Forwarded-For подставляется кем угодно,
-   поэтому верим ему только когда запрос пришёл от локального прокси
-   хостинга: иначе лимит обходится одной строкой в заголовке. */
+   поэтому читаем его только от локального прокси. Ищем справа налево: левый
+   элемент мог прийти от клиента, а доверенный прокси добавляет адрес, который
+   реально увидел, в конец списка. */
 function client_ip() {
     $remote = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '0.0.0.0';
     $from_proxy = (bool) preg_match('/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$)/', $remote);
     if ($from_proxy && !empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-        $parts = explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR']);
-        $candidate = trim($parts[0]);
-        if (filter_var($candidate, FILTER_VALIDATE_IP)) return $candidate;
+        $parts = array_reverse(explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR']));
+        foreach ($parts as $part) {
+            $candidate = trim($part);
+            if (filter_var($candidate, FILTER_VALIDATE_IP)) return $candidate;
+        }
     }
     return $remote;
 }
@@ -300,7 +304,7 @@ function check_rate($dir) {
     if (count($all) > 500) {
         $all = array($ip => $fresh);
     }
-    write_json($file, $all);
+    if (!write_json($file, $all)) fail('Не удалось применить ограничение отправок. Повторите запрос позже.', 503);
 }
 
 function editor_hash($dir) {
@@ -326,14 +330,6 @@ function is_editor($dir, $password) {
     $hash = editor_hash($dir);
     if ($password === '' || $password === null) return false;
     return password_verify((string) $password, $hash);
-}
-
-/* Предупреждение в админке: пароль редакции всё ещё тот, что лежал
-   в открытом коде. На доступ это не влияет, только на подсказку. */
-function editor_uses_known_default($dir) {
-    $cfg = read_json($dir . '/config.json', array());
-    if (empty($cfg['editor'])) return false;
-    return password_verify(KNOWN_DEFAULT_EDITOR_PASSWORD, (string) $cfg['editor']);
 }
 
 /* Служебные проверки (selftest, diag) пишут и удаляют данные, поэтому
@@ -362,6 +358,59 @@ function audit_log($dir, $who, $action, $details = '') {
     );
     if (count($list) > 2000) $list = array_slice($list, -2000);
     write_json(audit_file($dir), $list);
+}
+
+function security_mask_email($email) {
+    $email = strtolower(trim((string) $email));
+    $at = strrpos($email, '@');
+    if ($email === '' || $at === false) return '';
+    $local = substr($email, 0, $at);
+    $chars = preg_split('//u', $local, -1, PREG_SPLIT_NO_EMPTY);
+    if (!is_array($chars) || !$chars) $masked = str_repeat('*', min(8, strlen($local)));
+    elseif (count($chars) === 1) $masked = '*';
+    elseif (count($chars) === 2) $masked = $chars[0] . '*';
+    else $masked = $chars[0] . str_repeat('*', min(8, count($chars) - 2)) . $chars[count($chars) - 1];
+    return $masked . substr($email, $at);
+}
+
+/* Сравнивает секрет с существующим хешем для неизвестного аккаунта.
+   Результат не используется: это только выравнивание дорогой проверки пароля. */
+function dummy_password_verify($secret, $users) {
+    foreach ($users as $candidate) {
+        if (empty($candidate['pass'])) continue;
+        password_verify((string) $secret, (string) $candidate['pass']);
+        return;
+    }
+}
+
+/* События аутентификации лежат только в серверном хранилище.
+   Пароли, токены, полный email и User-Agent не записываются. */
+function security_event($dir, $event, $email = '', $details = '') {
+    $file = $dir . '/security-events.json';
+    $rows = read_json($file, array());
+    if (!is_array($rows)) $rows = array();
+    $cutoff = time() - 90 * 86400;
+    $fresh = array();
+    foreach ($rows as $row) {
+        if (!is_array($row) || empty($row['at'])) continue;
+        $at = strtotime((string) $row['at']);
+        if ($at !== false && $at >= $cutoff) $fresh[] = $row;
+    }
+    $ua = isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : '';
+    $fresh[] = array(
+        'at' => date('c'),
+        'event' => text($event, 40),
+        'ip' => client_ip(),
+        'email' => security_mask_email($email),
+        'details' => text($details, 100),
+        'uaHash' => $ua !== '' ? substr(hash('sha256', $ua), 0, 16) : '',
+    );
+    if (count($fresh) > 1000) $fresh = array_slice($fresh, -1000);
+    if (!write_json($file, $fresh)) {
+        error_log('[smena-security] could not persist authentication event: ' . text($event, 40));
+        return false;
+    }
+    return true;
 }
 
 function public_audit($row) {
@@ -559,6 +608,7 @@ function public_user($u) {
         'editorialId' => isset($u['editorialId']) ? $u['editorialId'] : '',
         'caps' => function_exists('user_caps') ? user_caps($u) : array(),
         'canUseMail' => function_exists('can') ? can($u, 'mail.use') : false,
+        'membershipAgreement' => function_exists('dv_public_membership') ? dv_public_membership($u) : array('status' => 'not_signed'),
     );
 }
 
@@ -566,13 +616,15 @@ const MAX_TOKENS_PER_USER = 12;
 
 function revoke_user_tokens($dir, $userId, $except = '') {
     $tokens = read_json(tokens_file($dir), array());
-    if (!is_array($tokens)) return;
+    if (!is_array($tokens)) return false;
+    $except = (string) $except;
+    $exceptHash = $except !== '' ? hash('sha256', $except) : '';
     foreach ($tokens as $t => $info) {
-        if (!is_array($info) || (string) $info['id'] !== (string) $userId) continue;
-        if ($except !== '' && $t === $except) continue;
+        if (!is_array($info) || !isset($info['id']) || (string) $info['id'] !== (string) $userId) continue;
+        if ($except !== '' && ($t === $except || $t === $exceptHash)) continue;
         unset($tokens[$t]);
     }
-    write_json(tokens_file($dir), $tokens);
+    return write_json(tokens_file($dir), $tokens);
 }
 
 function new_token($dir, $userId) {
@@ -595,29 +647,58 @@ function new_token($dir, $userId) {
         }
     }
     $token = bin2hex(random_bytes(24));
-    $tokens[$token] = array(
+    $tokenHash = hash('sha256', $token);
+    $tokens[$tokenHash] = array(
         'id' => $userId,
         'exp' => $now + TOKEN_DAYS * 86400,
         'at' => $now,
         'ua' => substr(hash('sha256', isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : ''), 0, 16),
     );
-    write_json(tokens_file($dir), $tokens);
+    if (!write_json(tokens_file($dir), $tokens)) fail('Не удалось сохранить сессию. Повторите вход.', 503);
     return $token;
 }
 
 function user_by_token($dir, $token) {
-    if (!$token) return null;
+    $token = (string) $token;
+    if (!preg_match('/^[a-f0-9]{48}$/', $token)) return null;
     $tokens = read_json(tokens_file($dir), array());
-    if (!is_array($tokens) || !isset($tokens[$token])) return null;
-    $info = $tokens[$token];
-    if ((int) $info['exp'] < time()) return null;
+    if (!is_array($tokens)) return null;
+    $tokenHash = hash('sha256', $token);
+    if (isset($tokens[$tokenHash])) $info = $tokens[$tokenHash];
+    elseif (isset($tokens[$token])) $info = $tokens[$token]; /* временная совместимость при неудаче миграции */
+    else return null;
+    if (!is_array($info) || (int) $info['exp'] < time() || empty($info['id'])) return null;
+
     $users = read_users($dir);
     foreach ($users as $user) {
         if ($user['id'] === $info['id']) {
-            return isset($user['status']) && in_array($user['status'], array('deleted', 'suspended'), true) ? null : $user;
+            if (isset($user['status']) && in_array($user['status'], array('deleted', 'suspended'), true)) return null;
+            if (function_exists('dv_apply_membership_expiry')) $user = dv_apply_membership_expiry($dir, $user);
+            return $user;
         }
     }
     return null;
+}
+
+/* Сохраняет действующие старые сессии, но убирает их bearer-токены из JSON. */
+function migrate_legacy_tokens($dir) {
+    $tokens = read_json(tokens_file($dir), array());
+    if (!is_array($tokens)) return true;
+    $changed = false;
+    foreach ($tokens as $key => $info) {
+        $raw = (string) $key;
+        if (!preg_match('/^[a-f0-9]{48}$/', $raw) || !is_array($info)) continue;
+        $hash = hash('sha256', $raw);
+        if (!isset($tokens[$hash])) $tokens[$hash] = $info;
+        unset($tokens[$raw]);
+        $changed = true;
+    }
+    if (!$changed) return true;
+    if (!write_json(tokens_file($dir), $tokens)) {
+        error_log('[smena-security] could not migrate legacy session tokens');
+        return false;
+    }
+    return true;
 }
 
 /* Когда человек последний раз заходил. Пишем не чаще раза в полчаса,
@@ -698,19 +779,47 @@ function media_public_url($name) {
     return '/api/index.php?action=media&id=' . rawurlencode($name);
 }
 
-/* защита от перебора: не больше 20 попыток входа в час с одного адреса */
-function check_login_rate($dir) {
+/* Защита от перебора: не более 20 запросов с IP и 10 на email за час
+   в пределах потока (вход, подтверждение или восстановление). Email в rate-файле
+   представлен только SHA-256, не адресом целиком. */
+function check_login_rate($dir, $email = '', $scope = 'auth') {
     $file = $dir . '/login-rate.json';
     $ip = client_ip();
     $now = time();
     $data = read_json($file, array());
     if (!is_array($data)) $data = array();
-    $list = isset($data[$ip]) ? $data[$ip] : array();
-    $list = array_values(array_filter($list, function ($t) use ($now) { return $now - (int) $t < 3600; }));
-    if (count($list) >= 20) fail('Слишком много попыток входа. Подождите час или сбросьте пароль.', 429);
-    $list[] = $now;
-    $data[$ip] = $list;
-    write_json($file, $data);
+    $keys = array($ip => 20);
+    $email = strtolower(trim((string) $email));
+    $scope = preg_replace('/[^a-z0-9_-]/', '', strtolower((string) $scope));
+    if ($scope === '') $scope = 'auth';
+    if ($email !== '') $keys['email:' . $scope . ':' . hash('sha256', $email)] = 10;
+
+    foreach ($data as $key => $rows) {
+        $freshRows = array();
+        if (is_array($rows)) foreach ($rows as $ts) {
+            $ts = (int) $ts;
+            if ($ts > 0 && $now - $ts < 3600) $freshRows[] = $ts;
+        }
+        if ($freshRows) $data[$key] = $freshRows;
+        else unset($data[$key]);
+    }
+
+    foreach ($keys as $key => $limit) {
+        $list = isset($data[$key]) && is_array($data[$key]) ? $data[$key] : array();
+        if (count($list) >= $limit) {
+            security_event($dir, 'auth.rate_limited', $email, $key === $ip ? 'ip_window' : 'email_window');
+            fail('Слишком много попыток. Подождите час или воспользуйтесь восстановлением доступа.', 429);
+        }
+    }
+    foreach ($keys as $key => $limit) {
+        if (!isset($data[$key])) $data[$key] = array();
+        $data[$key][] = $now;
+    }
+    if (count($data) > 1000) {
+        $data = array_slice($data, -1000, null, true);
+        foreach ($keys as $key => $limit) if (!isset($data[$key])) $data[$key] = array($now);
+    }
+    if (!write_json($file, $data)) fail('Не удалось применить ограничение попыток. Повторите запрос позже.', 503);
 }
 
 /* ------------------------------------------------ согласия на обработку ПД */
@@ -966,7 +1075,7 @@ function selftest_auth($dir) {
 
     $tokens = read_json(tokens_file($dir), array());
     if (is_array($tokens)) {
-        unset($tokens[$token]);
+        unset($tokens[$token], $tokens[hash('sha256', (string) $token)]);
         write_json(tokens_file($dir), $tokens);
     }
 
@@ -998,23 +1107,41 @@ $act = action();
 /* Маршруты чтения не меняют пользовательские записи. Остальные, включая
    неизвестные и служебные, сериализуем до первого чтения JSON. */
 $read_actions = array('state', 'media', 'private-media', 'top-authors', 'authors-show',
-    'site-status', 'founders', 'editorial-list', 'points-rules', 'points-leaderboard', 'hiring-positions');
+    'site-status', 'founders', 'editorial-list', 'editorial-control-list', 'editorial-control-view',
+    'points-rules', 'points-leaderboard', 'hiring-positions', 'editorial-document-verify',
+    'document-bank', 'document-requests', 'document-request-queue', 'document-verify', 'document-file',
+    'annual-agreement-info');
 if (!in_array($act, $read_actions, true) || !is_file($DATA_DIR . '/private-media-migrated-v1.json')) data_lock($DATA_DIR);
+if ($DATA_LOCK) migrate_legacy_tokens($DATA_DIR);
 $migration = private_media_migrate($DATA_DIR);
 if (empty($migration['ok'])) fail('Перенос личных документов не завершён. Старые файлы сохранены; повторите запрос или обратитесь в поддержку.', 503);
 
-/* Копия снимается под блокировкой записи. Обычное чтение не запускает
-   тяжёлое копирование и не ждёт его. */
+/* Срок хранения обращений проверяем до резервного копирования: копии,
+   создаваемые после истечения 90 дней, уже не должны содержать эти записи.
+   Sweep запускается на записи и на запросе очереди поддержки; ежедневный
+   CLI-вызов нужен, чтобы не зависеть только от активности сайта. */
 global $DATA_LOCK;
-if ($DATA_LOCK) backup_maybe_run($DATA_DIR);
+if ($DATA_LOCK) {
+    $supportRetention = support_retention_prune($DATA_DIR);
+    if (empty($supportRetention['ok'])) {
+        fail('Не удалось применить срок хранения обращений; запрос записи остановлен, чтобы не копировать просроченные данные. ' .
+            (isset($supportRetention['error']) ? $supportRetention['error'] : ''), 500);
+    }
+    $backupResult = backup_maybe_run($DATA_DIR);
+    if (!empty($backupResult['ok'])) backup_prune_old($DATA_DIR);
+}
+
+dv_enforce_membership_freeze($DATA_DIR, $act);
+
+if (dv_route($act, $DATA_DIR)) exit;
 
 if ($act === 'selftest') {
-    require_diagnostics($DATA_DIR, array_merge(body(), $_GET));
+    require_diagnostics($DATA_DIR, body());
     selftest($DATA_DIR);
 }
 
 if ($act === 'selftest_full') {
-    require_diagnostics($DATA_DIR, array_merge(body(), $_GET));
+    require_diagnostics($DATA_DIR, body());
     selftest_full($DATA_DIR);
 }
 
@@ -1089,12 +1216,12 @@ function selftest_recovery($dir) {
 }
 
 if ($act === 'selftest_recovery') {
-    require_diagnostics($DATA_DIR, array_merge(body(), $_GET));
+    require_diagnostics($DATA_DIR, body());
     selftest_recovery($DATA_DIR);
 }
 
 if ($act === 'selftest_auth') {
-    require_diagnostics($DATA_DIR, array_merge(body(), $_GET));
+    require_diagnostics($DATA_DIR, body());
     selftest_auth($DATA_DIR);
 }
 
@@ -1102,7 +1229,7 @@ if ($act === 'selftest_auth') {
    проверяется вход по паролю и токену, потом аккаунт удаляется.
    Ответ показывает, на каком шаге что-то не так. */
 if ($act === 'selftest_reg') {
-    require_diagnostics($DATA_DIR, array_merge(body(), $_GET));
+    require_diagnostics($DATA_DIR, body());
     ensure_dir($DATA_DIR);
     $steps = array();
     $testEmail = 'proverka+' . bin2hex(random_bytes(3)) . '@smenakontenta.test';
@@ -1159,7 +1286,7 @@ if ($act === 'selftest_reg') {
    можно ли писать файлы, настроена ли почта. Секретов здесь нет. */
 if ($act === 'diag') {
     /* Служебная диагностика: только для администрации, без паролей и токенов. */
-    require_diagnostics($DATA_DIR, array_merge(body(), $_GET));
+    require_diagnostics($DATA_DIR, body());
     ensure_dir($DATA_DIR);
     $users = read_users($DATA_DIR);
     $posts = read_json($DATA_DIR . '/posts.json', array());
@@ -1171,7 +1298,6 @@ if ($act === 'diag') {
         'data_mode' => $DATA_DIR === $DATA_DIR_INSIDE ? 'inside_public' : 'outside_public',
         'accounts' => count($users),
         'first_will_be_director' => false,
-        'editor_default_password' => editor_uses_known_default($DATA_DIR),
         'posts' => is_array($posts) ? count($posts) : 0,
         'data_writable' => is_writable($DATA_DIR),
         'uploads_writable' => is_dir($uploads) ? is_writable($uploads) : ensure_dir($uploads),
@@ -1211,7 +1337,10 @@ if ($act === 'state') {
     $posts = read_json($DATA_DIR . '/posts.json', array());
     $published = array();
     foreach ($posts as $post) {
-        if ($post['status'] === 'published') $published[] = public_post($post);
+        if ($post['status'] !== 'published') continue;
+        /* Вето действует независимо от локального кэша и не удаляет запись. */
+        if (function_exists('ec_post_veto') && ec_post_veto($DATA_DIR, $post)) continue;
+        $published[] = public_post($post);
     }
     usort($published, function ($a, $b) {
         return strcmp((string) $b['date'], (string) $a['date']);
@@ -1268,8 +1397,25 @@ if ($act === 'submit') {
             $maxNumber = (int) $existing['number'];
         }
     }
+    $editorialId = '';
+    $editorialReviewOrder = array();
+    /* Участие в редакции берётся только из серверного профиля, не из запроса. */
+    if (!empty($authorUser['editorialId'])) {
+        $memberEditorial = ec_editorial($DATA_DIR, (string) $authorUser['editorialId']);
+        if ($memberEditorial) {
+            $editorialId = (string) $memberEditorial['id'];
+            $mode = ec_active_mode(ec_workspace($DATA_DIR, $editorialId));
+            if ($mode && isset($mode['approvalOrder']) && is_array($mode['approvalOrder'])) {
+                $editorialReviewOrder = array_values($mode['approvalOrder']);
+            }
+        }
+    }
+
     $post = array(
         'id' => $id,
+        'editorialId' => $editorialId,
+        'editorialReviewOrder' => $editorialReviewOrder,
+        'editorialReviews' => array(),
         'authorKey' => $authorKey,
         'authorId' => $authorUser['id'],
         'requestId' => $requestId,
@@ -1335,8 +1481,9 @@ function card_add_months($from, $months) {
 
 function card_valid_until($card) {
     if (!empty($card['validUntil'])) return (string) $card['validUntil'];
-    /* Старые карты без срока получают срок от даты выдачи, а не из браузера. */
-    if (!empty($card['issuedAt'])) return card_add_months($card['issuedAt'], CARD_VALID_MONTHS);
+    /* Старые записи используют issuedAt; новые явно сохраняют дату одобрения. */
+    $approvedAt = !empty($card['approvedAt']) ? $card['approvedAt'] : (isset($card['issuedAt']) ? $card['issuedAt'] : '');
+    if ($approvedAt !== '') return card_add_months($approvedAt, CARD_VALID_MONTHS);
     return '';
 }
 
@@ -1400,7 +1547,10 @@ function card_public($card, $withDelivery = false) {
         'posts' => isset($card['posts']) && is_array($card['posts']) ? $card['posts'] : array(),
         'createdAt' => isset($card['createdAt']) ? $card['createdAt'] : '',
         'decidedAt' => isset($card['decidedAt']) ? $card['decidedAt'] : '',
-        'issuedAt' => isset($card['issuedAt']) ? $card['issuedAt'] : '',
+        'approvedAt' => !empty($card['approvedAt']) ? $card['approvedAt'] : (isset($card['issuedAt']) ? $card['issuedAt'] : ''),
+        'issuedAt' => isset($card['issuedAt']) ? $card['issuedAt'] : '', /* совместимость со старыми клиентами */
+        'handedOverAt' => isset($card['handedOverAt']) ? $card['handedOverAt'] : '',
+        'handedOverPlace' => isset($card['handedOverPlace']) ? $card['handedOverPlace'] : '',
         'validUntil' => card_valid_until($card),
         'revokedAt' => isset($card['revokedAt']) ? $card['revokedAt'] : '',
         'issuePlace' => isset($card['issuePlace']) ? $card['issuePlace'] : '',
@@ -1626,8 +1776,11 @@ if ($act === 'card-apply') {
         ),
         'createdAt' => $now,
         'decidedAt' => null,
-        'issuedAt' => null,
-        'issuePlace' => '',
+        'approvedAt' => null,
+        'issuedAt' => null, /* сохранено для совместимости: дата решения редакции */
+        'handedOverAt' => null,
+        'handedOverPlace' => '',
+        'issuePlace' => '', /* место, согласованное при оформлении, не факт вручения */
         'dispatch' => array('tracking' => '', 'sentAt' => ''),
     );
     if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось сохранить заявку.', 500);
@@ -1677,19 +1830,22 @@ if ($act === 'card-review') {
         if ($other && $other['id'] !== $id) fail('У участника уже есть действующая карта: ' . $other['number'], 409);
         $award = points_award_rule($DATA_DIR, $owner['id'], 'card.issued', $me['email'],
             'Пресс-карта ' . $id, 'card:' . $id);
-        if (empty($award['ok'])) fail('Баллы не записаны, карта не выдана. Повторите решение: дубля не будет. ' . $award['error'], 500);
+        if (empty($award['ok'])) fail('Баллы не записаны, заявка на карту не одобрена. Повторите решение: дубля не будет. ' . $award['error'], 500);
         $cards[$id]['number'] = card_number_next($cards, date('Y'));
         $cards[$id]['verifyCode'] = card_verify_code_new($cards);
         $cards[$id]['status'] = 'issued';
-        $cards[$id]['issuedAt'] = $now;
+        $cards[$id]['approvedAt'] = $now;
+        $cards[$id]['issuedAt'] = $now; /* совместимость; это дата одобрения, не передачи */
+        $cards[$id]['handedOverAt'] = null;
+        $cards[$id]['handedOverPlace'] = '';
         $cards[$id]['validUntil'] = card_add_months($now, CARD_VALID_MONTHS);
         $cards[$id]['issuePlace'] = $place;
         if ($tracking !== '') {
             if (!isset($cards[$id]['dispatch']) || !is_array($cards[$id]['dispatch'])) {
                 $cards[$id]['dispatch'] = array('tracking' => '', 'sentAt' => '');
             }
+            /* Трек-номер при одобрении не доказывает, что отправление уже принято почтой. */
             $cards[$id]['dispatch']['tracking'] = $tracking;
-            $cards[$id]['dispatch']['sentAt'] = $now;
         }
     } else {
         $cards[$id]['status'] = 'rejected';
@@ -1700,7 +1856,7 @@ if ($act === 'card-review') {
     $cards[$id]['history'][] = array('at' => $now, 'by' => $me['email'], 'decision' => $decision, 'note' => $note);
     if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось сохранить решение.', 500);
     audit_log($DATA_DIR, (string) $me['email'], 'card-review',
-        ($decision === 'approve' ? 'карта выдана ' : 'в заявке отказано ') . $cards[$id]['authorName']);
+        ($decision === 'approve' ? 'заявка на пресс-карту одобрена: ' : 'в заявке отказано: ') . $cards[$id]['authorName']);
     respond(array('ok' => true, 'request' => card_public($cards[$id], true)));
 }
 
@@ -1747,109 +1903,184 @@ if ($act === 'card-verify') {
    материалы и действующую пресс-карту. Готовится редакцией из карточки. */
 if ($act === 'person-cert-pdf') {
     $in = body();
-    $me = require_cap($DATA_DIR, $in, 'people.view');
+    $me = require_cap($DATA_DIR, $in, 'docs.manage');
     $userId = text(isset($in['userId']) ? $in['userId'] : '', 40);
-    $target = null;
-    foreach (read_users($DATA_DIR) as $u) {
-        if ((string) $u['id'] === (string) $userId && (!isset($u['status']) || $u['status'] !== 'deleted')) {
-            $target = $u; break;
-        }
-    }
-    if (!$target) fail('Участник не найден.', 404);
-    $number = '';
-    $until = '';
-    $published = 0;
+    $target = dv_user($DATA_DIR, $userId);
+    if (!$target || (isset($target['status']) && $target['status'] === 'deleted')) fail('Участник не найден.', 404);
+    $number = ''; $until = ''; $published = 0;
     foreach (read_json($DATA_DIR . '/posts.json', array()) as $p) {
-        if ((string) $p['authorId'] === (string) $target['id'] && isset($p['status']) && $p['status'] === 'published') $published++;
+        if ((string) (isset($p['authorId']) ? $p['authorId'] : '') === (string) $target['id'] && isset($p['status']) && $p['status'] === 'published') $published++;
     }
     foreach (read_cards($DATA_DIR) as $c) {
-        if ((string) $c['userId'] === (string) $target['id'] && card_effective_status($c) === 'issued') {
+        if ((string) (isset($c['userId']) ? $c['userId'] : '') === (string) $target['id'] && card_effective_status($c) === 'issued') {
             $number = (string) $c['number'];
             $until = card_pdf_date(isset($c['validUntil']) ? $c['validUntil'] : '');
             break;
         }
     }
+    $docNo = dv_doc_number('SP'); $verifyCode = dv_code(10);
+    $requestId = text(isset($in['requestId']) ? $in['requestId'] : '', 60);
     try {
-        $bytes = person_cert_pdf_bytes($target, $number, $until, $published, $me);
+        dv_require_org_signatures();
+        $bytes = person_cert_pdf_bytes($target, $number, $until, $published, $me, $docNo, $verifyCode);
     } catch (Exception $e) {
+        if (strpos($e->getMessage(), 'DV_SIGNATURES_MISSING') === 0) fail('Справка не создана: в закрытом хранилище не настроены обе подлинные подписи руководителей.', 503);
         fail('Не удалось собрать справку. Обратитесь в поддержку.', 500);
     }
-    audit_log($DATA_DIR, $me['email'], 'документ из сайта', 'справка об авторстве: ' . $target['name']);
-    respond(array('ok' => true, 'filename' => 'spravka-avtorstva.pdf',
-        'mime' => 'application/pdf', 'data' => base64_encode($bytes)));
+    $result = dv_pdf_storage_record($DATA_DIR, $userId, 'authorship', 'Справка об авторстве',
+        'spravka-avtorstva-' . strtolower($docNo) . '.pdf', $bytes, $me,
+        array('docNumber' => $docNo, 'verificationCode' => $verifyCode, 'signingMethod' => 'leadership_facsimile',
+            'signers' => dv_org_signer_records('facsimile'), 'requestId' => $requestId,
+            'metadata' => array('publishedCount' => $published, 'cardNumber' => $number)));
+    if (!$result) fail('PDF собран, но не удалось сохранить его в банке документов.', 500);
+    respond(array('ok' => true, 'filename' => $result['record']['filename'], 'mime' => 'application/pdf',
+        'data' => base64_encode($bytes), 'document' => dv_public_document($DATA_DIR, $result['record']),
+        'verificationCode' => $verifyCode));
 }
 
-/* Благодарность: официальная благодарность проекта участнику. */
+/* Благодарность: формируется и сохраняется в банковском хранилище участника. */
 if ($act === 'person-thanks-pdf') {
     $in = body();
-    $me = require_cap($DATA_DIR, $in, 'people.view');
+    $me = require_cap($DATA_DIR, $in, 'docs.manage');
     $userId = text(isset($in['userId']) ? $in['userId'] : '', 40);
     $textValue = text(isset($in['text']) ? $in['text'] : '', 600);
-    $target = null;
-    foreach (read_users($DATA_DIR) as $u) {
-        if ((string) $u['id'] === (string) $userId && (!isset($u['status']) || $u['status'] !== 'deleted')) {
-            $target = $u; break;
-        }
-    }
-    if (!$target) fail('Участник не найден.', 404);
+    $target = dv_user($DATA_DIR, $userId);
+    if (!$target || (isset($target['status']) && $target['status'] === 'deleted')) fail('Участник не найден.', 404);
     if (slen($textValue) < 20) fail('Напишите, за что благодарите — хотя бы 20 символов.');
+    $docNo = dv_doc_number('BL'); $verifyCode = dv_code(10);
+    $requestId = text(isset($in['requestId']) ? $in['requestId'] : '', 60);
     try {
-        $bytes = person_thanks_pdf_bytes($target, $textValue, $me);
+        dv_require_org_signatures();
+        $bytes = person_thanks_pdf_bytes($target, $textValue, $me, $docNo, $verifyCode);
     } catch (Exception $e) {
+        if (strpos($e->getMessage(), 'DV_SIGNATURES_MISSING') === 0) fail('Благодарность не создана: в закрытом хранилище не настроены обе подлинные подписи руководителей.', 503);
         fail('Не удалось собрать благодарность. Обратитесь в поддержку.', 500);
     }
-    audit_log($DATA_DIR, $me['email'], 'документ из сайта', 'благодарность: ' . $target['name']);
-    respond(array('ok' => true, 'filename' => 'blagodarnost.pdf',
-        'mime' => 'application/pdf', 'data' => base64_encode($bytes)));
+    $result = dv_pdf_storage_record($DATA_DIR, $userId, 'thanks', 'Благодарность проекта',
+        'blagodarnost-' . strtolower($docNo) . '.pdf', $bytes, $me,
+        array('docNumber' => $docNo, 'verificationCode' => $verifyCode, 'signingMethod' => 'leadership_facsimile',
+            'signers' => dv_org_signer_records('facsimile'), 'requestId' => $requestId,
+            'metadata' => array('textDigest' => hash('sha256', $textValue))));
+    if (!$result) fail('PDF собран, но не удалось сохранить его в банке документов.', 500);
+    respond(array('ok' => true, 'filename' => $result['record']['filename'], 'mime' => 'application/pdf',
+        'data' => base64_encode($bytes), 'document' => dv_public_document($DATA_DIR, $result['record']),
+        'verificationCode' => $verifyCode));
 }
 
 if ($act === 'card-pdf') {
     $in = body();
     $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
-    if (!$me) fail('Войдите в аккаунт, чтобы скачать карту.', 401);
+    if (!$me) fail('Нужно войти в аккаунт.', 401);
     $id = text(isset($in['id']) ? $in['id'] : '', 60);
+    $requestId = text(isset($in['requestId']) ? $in['requestId'] : '', 60);
+    $linkedRequest = null;
+    if ($requestId !== '') {
+        foreach (dv_read_requests($DATA_DIR) as $request) {
+            if ((string) (isset($request['id']) ? $request['id'] : '') === $requestId &&
+                (string) (isset($request['type']) ? $request['type'] : '') === 'press_card' &&
+                (string) (isset($request['status']) ? $request['status'] : '') === 'in_review') {
+                $linkedRequest = $request; break;
+            }
+        }
+        if (!$linkedRequest) fail('Заявка на документ не найдена, уже закрыта или не находится в работе.', 409);
+    }
     $cards = card_ensure_verify_codes($DATA_DIR);
-    if (!isset($cards[$id])) fail('Карта не найдена.', 404);
+    if ($id === '' && $linkedRequest && can($me, 'docs.manage')) {
+        $latestDate = '';
+        foreach ($cards as $cardId => $candidate) {
+            if ((string) (isset($candidate['userId']) ? $candidate['userId'] : '') !== (string) $linkedRequest['userId'] ||
+                card_effective_status($candidate) !== 'issued') continue;
+            $candidateDate = (string) (isset($candidate['approvedAt']) ? $candidate['approvedAt'] :
+                (isset($candidate['issuedAt']) ? $candidate['issuedAt'] : ''));
+            if ($id === '' || strcmp($candidateDate, $latestDate) > 0) { $id = (string) $cardId; $latestDate = $candidateDate; }
+        }
+    }
+    if (!isset($cards[$id])) fail('Действующая пресс-карта не найдена.', 404);
     $card = $cards[$id];
-    $isOwner = isset($card['userId']) && (string) $card['userId'] === (string) $me['id'];
-    if (!$isOwner && !can($me, 'cards.view')) fail('Скачать карту может её владелец или ответственная редакция.', 403);
+    $requestOwnsCard = $linkedRequest && (string) (isset($linkedRequest['userId']) ? $linkedRequest['userId'] : '') ===
+        (string) (isset($card['userId']) ? $card['userId'] : '');
+    if ($linkedRequest && !$requestOwnsCard) fail('Карта не относится к участнику из связанной заявки.', 403);
+    if (!can($me, 'cards.issue') && !(can($me, 'docs.manage') && $requestOwnsCard)) {
+        fail('Печатный PDF доступен только ответственной редакции или проверяющему в рамках связанной заявки.', 403);
+    }
     if (card_effective_status($card) !== 'issued') fail('Скачать PDF можно только для действующей карты.', 409);
     if (empty($card['verifyCode'])) fail('Код проверки карты не подготовлен. Повторите запрос.', 500);
     try {
+        dv_require_org_signatures();
         $bytes = card_pdf_bytes($card, (string) $card['verifyCode']);
     } catch (Exception $e) {
+        if (strpos($e->getMessage(), 'DV_SIGNATURES_MISSING') === 0) fail('PDF карты не создан: в закрытом хранилище не настроены обе подлинные подписи руководителей.', 503);
         fail('Не удалось собрать PDF карты. Обратитесь в поддержку.', 500);
     }
     $safe = preg_replace('/[^A-Za-z0-9_-]/', '', (string) $card['number']);
     $safe = trim($safe, '-');
     if ($safe === '') $safe = 'card';
+    $existing = null;
+    foreach (dv_read_documents($DATA_DIR) as $record) {
+        if (isset($record['metadata']['cardId']) && (string) $record['metadata']['cardId'] === (string) $id &&
+            ($requestId === '' || (string) (isset($record['requestId']) ? $record['requestId'] : '') === $requestId) &&
+            empty($record['revokedAt']) && dv_document_file_ok($DATA_DIR, $record)) { $existing = $record; break; }
+    }
+    if (!$existing) {
+        $result = dv_pdf_storage_record($DATA_DIR, (string) $card['userId'], 'press_card', 'Пресс-карта ' . (string) $card['number'],
+            'press-karta-' . $safe . '.pdf', $bytes, $me,
+            array('docNumber' => (string) $card['number'], 'verificationCode' => (string) $card['verifyCode'],
+                'signingMethod' => 'leadership_facsimile', 'signers' => dv_org_signer_records('facsimile'),
+                'requestId' => $requestId, 'metadata' => array('cardId' => (string) $id)));
+        if (!$result) fail('PDF сформирован, но не удалось добавить его в банк документов.', 500);
+        $existing = $result['record'];
+    }
+    audit_log($DATA_DIR, (string) $me['email'], 'card-print', (string) $card['number']);
     respond(array('ok' => true, 'filename' => 'press-karta-' . $safe . '.pdf',
-        'mime' => 'application/pdf', 'data' => base64_encode($bytes)));
+        'mime' => 'application/pdf', 'data' => base64_encode($bytes),
+        'document' => dv_public_document($DATA_DIR, $existing)));
 }
 
-/* Акт выдачи пресс-карты: документ с подписями основателей. Владелец карты
-   или ответственная редакция; только для действующей карты. */
+/* Внутренний акт создаётся после фактического события: личного вручения
+   либо передачи карты почтовому оператору. Одобрение заявки для этого мало. */
 if ($act === 'card-act-pdf') {
     $in = body();
-    $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
-    if (!$me) fail('Войдите в аккаунт, чтобы скачать акт.', 401);
+    $me = require_cap($DATA_DIR, $in, 'cards.issue');
     $id = text(isset($in['id']) ? $in['id'] : '', 60);
-    $cards = card_ensure_verify_codes($DATA_DIR);
+    $cards = read_cards($DATA_DIR);
     if (!isset($cards[$id])) fail('Карта не найдена.', 404);
     $card = $cards[$id];
-    $isOwner = isset($card['userId']) && (string) $card['userId'] === (string) $me['id'];
-    if (!$isOwner && !can($me, 'cards.view')) fail('Акт может скачать владелец карты или ответственная редакция.', 403);
-    if (card_effective_status($card) !== 'issued') fail('Акт создаётся только для выданной карты.', 409);
+    if (!in_array(card_effective_status($card), array('issued', 'expired', 'revoked'), true)) {
+        fail('Акт доступен только для одобренной заявки.', 409);
+    }
+    $delivery = isset($card['delivery']) && is_array($card['delivery']) ? $card['delivery'] : array();
+    $postal = isset($delivery['method']) && $delivery['method'] === 'post';
+    $eventRecorded = $postal
+        ? !empty($card['dispatch']) && is_array($card['dispatch']) && !empty($card['dispatch']['sentAt'])
+        : !empty($card['handedOverAt']);
+    if (!$eventRecorded) {
+        fail($postal
+            ? 'Сначала отметьте фактическую передачу карты почтовому оператору.'
+            : 'Сначала зафиксируйте дату фактического личного вручения карты.', 409);
+    }
+    $docNo = dv_doc_number('AKT'); $verifyCode = dv_code(10);
     try {
-        $bytes = card_act_pdf_bytes($card);
+        dv_require_org_signatures();
+        $bytes = card_act_pdf_bytes($card, $docNo, $verifyCode);
     } catch (Exception $e) {
-        fail('Не удалось собрать акт выдачи. Обратитесь в поддержку.', 500);
+        if (strpos($e->getMessage(), 'CARD_ACT_SIGNATURES_MISSING') === 0 || strpos($e->getMessage(), 'DV_SIGNATURES_MISSING') === 0) {
+            fail('Акт не сформирован: в закрытом хранилище не настроены обе подлинные подписи руководителей.', 503);
+        }
+        fail('Не удалось собрать акт передачи карты. Обратитесь в поддержку.', 500);
     }
     $safe = preg_replace('/[^A-Za-z0-9_-]/', '', (string) $card['number']);
     $safe = trim($safe, '-');
     if ($safe === '') $safe = 'card';
-    respond(array('ok' => true, 'filename' => 'akt-vidachi-' . $safe . '.pdf',
-        'mime' => 'application/pdf', 'data' => base64_encode($bytes)));
+    $result = dv_pdf_storage_record($DATA_DIR, (string) $card['userId'], 'card_act', 'Акт передачи пресс-карты',
+        'akt-peredachi-karty-' . $safe . '.pdf', $bytes, $me,
+        array('docNumber' => $docNo, 'verificationCode' => $verifyCode,
+            'signingMethod' => 'leadership_facsimile', 'signers' => dv_org_signer_records('facsimile'),
+            'metadata' => array('cardId' => (string) $id)));
+    if (!$result) fail('Акт сформирован, но не удалось сохранить его в банке документов.', 500);
+    audit_log($DATA_DIR, $me['email'], 'card-act-print', (string) $card['number']);
+    respond(array('ok' => true, 'filename' => 'akt-peredachi-karty-' . $safe . '.pdf',
+        'mime' => 'application/pdf', 'data' => base64_encode($bytes),
+        'document' => dv_public_document($DATA_DIR, $result['record'])));
 }
 
 /* Отметка редакции: карта отправлена почтой. Трек-номер видит владелец. */
@@ -1861,15 +2092,73 @@ if ($act === 'card-dispatch') {
     $cards = card_ensure_verify_codes($DATA_DIR);
     if (!isset($cards[$id])) fail('Карта не найдена.', 404);
     if (card_effective_status($cards[$id]) !== 'issued') fail('Отметить отправку можно только для действующей карты.', 409);
+    $delivery = isset($cards[$id]['delivery']) && is_array($cards[$id]['delivery']) ? $cards[$id]['delivery'] : array();
+    if (!isset($delivery['method']) || $delivery['method'] !== 'post') {
+        fail('Отправку почтой можно отметить только для заявки с почтовым способом получения.', 409);
+    }
     $now = date('c');
     $old = isset($cards[$id]['dispatch']) && is_array($cards[$id]['dispatch']) ? $cards[$id]['dispatch'] : array();
-    $sentAt = !empty($old['sentAt']) ? (string) $old['sentAt'] : $now;
+    $firstDispatch = empty($old['sentAt']);
+    $sentAt = $firstDispatch ? $now : (string) $old['sentAt'];
     $cards[$id]['dispatch'] = array('tracking' => $tracking, 'sentAt' => $sentAt, 'updatedAt' => $now, 'by' => $me['email']);
     $note = $tracking !== '' ? 'Трек-номер: ' . $tracking : 'Отправлена без трек-номера';
-    if ($sentAt === $now) $note = 'Отправлена. ' . $note;
+    if ($firstDispatch) $note = 'Передана почтовому оператору. ' . $note;
     $cards[$id]['history'][] = array('at' => $now, 'by' => $me['email'], 'decision' => 'dispatched', 'note' => $note);
     if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось сохранить отметку об отправке.', 500);
     audit_log($DATA_DIR, $me['email'], 'card-dispatch', ($cards[$id]['number'] ?: $id) . ': ' . ($tracking !== '' ? $tracking : 'без трек-номера'));
+    respond(array('ok' => true, 'request' => card_public($cards[$id], true)));
+}
+
+/* Дату личного вручения фиксируем отдельно от даты одобрения заявки. */
+if ($act === 'card-handover') {
+    $in = body();
+    $me = require_staff($DATA_DIR, $in, 'cards.issue');
+    $id = text(isset($in['id']) ? $in['id'] : '', 60);
+    $handoverDate = trim((string) (isset($in['date']) ? $in['date'] : ''));
+    $place = text(isset($in['place']) ? $in['place'] : '', 200);
+    if (!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $handoverDate)) {
+        fail('Укажите дату фактического вручения в формате ГГГГ-ММ-ДД.');
+    }
+    $handoverTs = strtotime($handoverDate);
+    if ($handoverTs === false || date('Y-m-d', $handoverTs) !== $handoverDate) {
+        fail('Указана некорректная дата вручения.');
+    }
+    if ($handoverDate > date('Y-m-d')) fail('Дата фактического вручения не может быть в будущем.');
+    if (slen($place) < 2) fail('Укажите место фактического вручения.');
+
+    $cards = read_cards($DATA_DIR);
+    if (!isset($cards[$id])) fail('Карта не найдена.', 404);
+    if (card_effective_status($cards[$id]) !== 'issued') fail('Отметить вручение можно только для действующей карты.', 409);
+    $delivery = isset($cards[$id]['delivery']) && is_array($cards[$id]['delivery']) ? $cards[$id]['delivery'] : array();
+    if (isset($delivery['method']) && $delivery['method'] === 'post') {
+        fail('Для почтовой заявки отмечают отправку, а не личное вручение.', 409);
+    }
+    $approvedAt = !empty($cards[$id]['approvedAt']) ? $cards[$id]['approvedAt'] : (isset($cards[$id]['issuedAt']) ? $cards[$id]['issuedAt'] : '');
+    if ($approvedAt !== '' && strtotime($approvedAt) !== false) {
+        $approvedDate = date('Y-m-d', strtotime($approvedAt));
+        if ($handoverDate < $approvedDate) fail('Дата вручения не может быть раньше даты одобрения заявки.', 409);
+    }
+    if (!empty($cards[$id]['handedOverAt'])) {
+        if ((string) $cards[$id]['handedOverAt'] === $handoverDate &&
+            (string) (isset($cards[$id]['handedOverPlace']) ? $cards[$id]['handedOverPlace'] : '') === $place) {
+            respond(array('ok' => true, 'replayed' => true, 'request' => card_public($cards[$id], true)));
+        }
+        fail('Фактическое вручение уже записано; изменить отметку можно через поддержку.', 409);
+    }
+
+    $now = date('c');
+    $delivery['method'] = 'personal';
+    $cards[$id]['delivery'] = $delivery;
+    $cards[$id]['handedOverAt'] = $handoverDate;
+    $cards[$id]['handedOverPlace'] = $place;
+    $cards[$id]['handedOverBy'] = $me['email'];
+    if (!isset($cards[$id]['history']) || !is_array($cards[$id]['history'])) $cards[$id]['history'] = array();
+    $cards[$id]['history'][] = array(
+        'at' => $now, 'by' => $me['email'], 'decision' => 'handed-over',
+        'note' => 'Лично вручена ' . date('d.m.Y', $handoverTs) . ' · ' . $place,
+    );
+    if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось сохранить дату вручения.', 500);
+    audit_log($DATA_DIR, $me['email'], 'card-handover', ($cards[$id]['number'] ?: $id) . ': ' . date('d.m.Y', $handoverTs));
     respond(array('ok' => true, 'request' => card_public($cards[$id], true)));
 }
 
@@ -1886,7 +2175,7 @@ if ($act === 'card-revoke') {
     if ($status === 'revoked' || $stored === 'annulled') {
         respond(array('ok' => true, 'replayed' => true, 'request' => card_public($cards[$id], true)));
     }
-    if (!in_array($status, array('issued', 'expired'), true)) fail('Отозвать можно только выданную карту.', 409);
+    if (!in_array($status, array('issued', 'expired'), true)) fail('Отозвать можно только действующую или истёкшую пресс-карту.', 409);
     $now = date('c');
     $cards[$id]['status'] = 'revoked';
     $cards[$id]['revokedAt'] = $now;
@@ -1909,7 +2198,7 @@ if ($act === 'card-extend') {
     $cards = read_cards($DATA_DIR);
     if (!isset($cards[$id])) fail('Карта не найдена.', 404);
     $status = card_effective_status($cards[$id]);
-    if (!in_array($status, array('issued', 'expired'), true)) fail('Продлить можно только выданную карту.', 409);
+    if (!in_array($status, array('issued', 'expired'), true)) fail('Продлить можно только действующую или истёкшую пресс-карту.', 409);
     $now = date('c');
     $from = card_valid_until($cards[$id]);
     if ($from === '') $from = isset($cards[$id]['issuedAt']) ? $cards[$id]['issuedAt'] : $now;
@@ -1940,7 +2229,7 @@ if ($act === 'mine') {
 
 if ($act === 'queue') {
     $in = body();
-    require_staff($DATA_DIR, $in, 'posts.review');
+    $reviewer = require_staff($DATA_DIR, $in, 'posts.review');
     $posts = read_json($DATA_DIR . '/posts.json', array());
     $pending = array();
     $published = 0;
@@ -1956,6 +2245,8 @@ if ($act === 'queue') {
     }
     foreach ($posts as $post) {
         if ($post['status'] === 'pending') {
+            /* Материалы редакций согласуются только в их отдельном пространстве. */
+            if (!empty($post['editorialId'])) continue;
             /* внутренний идентификатор — только редакции: для кнопки «Карточка автора» */
             $item = array_merge(public_post($post), array(
                 'authorEmail' => '',
@@ -1989,6 +2280,9 @@ if ($act === 'review') {
 
     $posts = read_json($DATA_DIR . '/posts.json', array());
     if (!isset($posts[$id])) fail('Материал не найден.', 404);
+    if (!empty($posts[$id]['editorialId'])) {
+        fail('Материалы редакции рассматриваются в её отдельном рабочем пространстве.', 403);
+    }
 
     if ($posts[$id]['status'] === ($decision === 'approve' ? 'published' : 'rejected')) {
         respond(array('ok' => true, 'post' => public_post($posts[$id]), 'replayed' => true));
@@ -2038,6 +2332,9 @@ if ($act === 'remove') {
     $id = isset($in['id']) ? (string) $in['id'] : '';
     $posts = read_json($DATA_DIR . '/posts.json', array());
     if (!isset($posts[$id])) fail('Материал не найден.', 404);
+    if (!empty($posts[$id]['editorialId'])) {
+        fail('Материал редакции нельзя удалить без следа. Используйте вето с основанием и сроком или оформите решение в журнале.', 409);
+    }
     unset($posts[$id]);
     write_json($DATA_DIR . '/posts.json', $posts);
     audit_log($DATA_DIR, (string) $me['email'], 'remove', 'материал удалён: ' . $id);
@@ -2428,23 +2725,35 @@ if ($act === 'change-password') {
     $in = body();
     $user = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$user) fail('Нужно войти в аккаунт.', 401);
+    check_login_rate($DATA_DIR, isset($user['email']) ? $user['email'] : '', 'reauth');
 
     $old = isset($in['old']) ? (string) $in['old'] : '';
     $new = isset($in['new']) ? (string) $in['new'] : '';
-    if (!password_verify($old, (string) $user['pass'])) fail('Текущий пароль неверный.', 403);
+    if (!password_verify($old, (string) $user['pass'])) {
+        security_event($DATA_DIR, 'auth.reauth_failure', $user['email'], 'change_password');
+        fail('Текущий пароль неверный.', 403);
+    }
     if (slen($new) < 8) fail('Новый пароль короче восьми символов.');
 
     $users = read_users($DATA_DIR);
     foreach ($users as $i => $u) {
         if ($u['id'] !== $user['id']) continue;
+        /* Сначала надёжно закрываем прочие сессии: если запись токенов
+           не удастся, пароль и действующие входы не меняются частично. */
+        if (!revoke_user_tokens($DATA_DIR, $user['id'], isset($in['token']) ? (string) $in['token'] : '')) {
+            fail('Не удалось закрыть остальные сессии. Пароль не изменён; повторите позже.', 503);
+        }
         $users[$i]['pass'] = password_hash($new, PASSWORD_DEFAULT);
-        if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось сохранить пароль.', 500);
-        /* остальные сессии закрываются: если пароль меняют из-за утечки,
-           старые устройства не должны остаться в аккаунте */
-        revoke_user_tokens($DATA_DIR, $user['id'],
-            isset($in['token']) ? (string) $in['token'] : '');
+        $users[$i]['recovery'] = '';
+        $users[$i]['recoveryAt'] = '';
+        $users[$i]['resetTokenHash'] = '';
+        $users[$i]['resetTokenAt'] = '';
+        if (!write_json(users_file($DATA_DIR), $users)) {
+            fail('Прочие сессии закрыты, но пароль не удалось сохранить. Войдите заново и повторите попытку.', 503);
+        }
         private_media_revoke_user($DATA_DIR, $user['id']);
         audit_log($DATA_DIR, $user['name'], 'change-password', 'пароль изменён, прочие сессии закрыты');
+        security_event($DATA_DIR, 'auth.reauth_success', $user['email'], 'change_password');
         respond(array('ok' => true));
     }
     fail('Аккаунт не найден.', 404);
@@ -2625,6 +2934,8 @@ if ($act === 'reg') {
     $user['emailVerified'] = false;
     $user['confirm'] = password_hash($confirmCode, PASSWORD_DEFAULT);
     $user['confirmAt'] = date('c');
+    $user['confirmSentAt'] = date('c');
+    $user['confirmTries'] = 0;
 
     $users[] = $user;
     if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось сохранить аккаунт.', 500);
@@ -2677,10 +2988,109 @@ if ($act === 'recovery-code') {
     respond(array('ok' => true, 'recoveryCode' => $code));
 }
 
+if ($act === 'recovery-link-request') {
+    $in = body();
+    $email = norm_email(isset($in['email']) ? $in['email'] : '');
+    check_login_rate($DATA_DIR, $email, 'recovery');
+    if (!$email) fail('Введите почту аккаунта.');
+
+    $users = read_users($DATA_DIR);
+    $index = -1;
+    foreach ($users as $i => $u) {
+        if (strtolower((string) $u['email']) === $email) { $index = $i; break; }
+    }
+    if ($index >= 0) {
+        $lastSent = !empty($users[$index]['resetSentAt']) ? strtotime((string) $users[$index]['resetSentAt']) : false;
+        if (!$lastSent || time() - $lastSent >= 60) {
+            $raw = bin2hex(random_bytes(32));
+            $users[$index]['resetTokenHash'] = hash('sha256', $raw);
+            $users[$index]['resetTokenAt'] = date('c');
+            $users[$index]['resetSentAt'] = date('c');
+            if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось подготовить ссылку. Повторите позже.', 503);
+            $sent = false;
+            if (smtp_configured($DATA_DIR)) {
+                $sent = mail_notify($DATA_DIR, 'password_reset_link', $email, array(
+                    'name' => isset($users[$index]['name']) ? $users[$index]['name'] : 'пользователь',
+                    'token' => $raw,
+                    'minutes' => 30,
+                ), array('kind' => 'password_reset'));
+            }
+            if (!$sent) {
+                $users[$index]['resetTokenHash'] = '';
+                $users[$index]['resetTokenAt'] = '';
+                write_json(users_file($DATA_DIR), $users);
+                security_event($DATA_DIR, 'password_reset.mail_failed', $email, 'delivery_unavailable');
+            } else {
+                security_event($DATA_DIR, 'password_reset.link_sent', $email, 'expires_in_30m');
+            }
+        } else {
+            security_event($DATA_DIR, 'password_reset.request_throttled', $email, 'cooldown_60s');
+        }
+    } else {
+        security_event($DATA_DIR, 'password_reset.request_unknown', $email, 'no_matching_account');
+    }
+
+    /* Одинаковый ответ, чтобы нельзя было выяснять, зарегистрирован ли email. */
+    respond(array('ok' => true, 'message' => 'Если адрес зарегистрирован и почта проекта доступна, на него отправлена одноразовая ссылка. Она действует 30 минут.'));
+}
+
+if ($act === 'recovery-link-reset') {
+    $in = body();
+    check_login_rate($DATA_DIR, '', 'recovery');
+    $raw = isset($in['token']) ? (string) $in['token'] : '';
+    $new = isset($in['pass']) ? (string) $in['pass'] : '';
+    if (slen($new) < 8) fail('Новый пароль — не короче восьми символов.');
+    if (!preg_match('/^[a-f0-9]{64}$/', $raw)) {
+        security_event($DATA_DIR, 'password_reset.link_failure', '', 'malformed_token');
+        fail('Ссылка недействительна или истекла. Запросите новую.', 401);
+    }
+
+    $want = hash('sha256', $raw);
+    $users = read_users($DATA_DIR);
+    $foundIndex = -1;
+    foreach ($users as $i => $u) {
+        $stored = isset($u['resetTokenHash']) ? (string) $u['resetTokenHash'] : '';
+        if ($stored !== '' && hash_equals($stored, $want)) { $foundIndex = $i; break; }
+    }
+    if ($foundIndex < 0) {
+        security_event($DATA_DIR, 'password_reset.link_failure', '', 'unknown_or_used_token');
+        fail('Ссылка недействительна или истекла. Запросите новую.', 401);
+    }
+    $issuedAt = !empty($users[$foundIndex]['resetTokenAt']) ? strtotime((string) $users[$foundIndex]['resetTokenAt']) : false;
+    if (!$issuedAt || time() - $issuedAt > 30 * 60) {
+        $users[$foundIndex]['resetTokenHash'] = '';
+        $users[$foundIndex]['resetTokenAt'] = '';
+        write_json(users_file($DATA_DIR), $users);
+        security_event($DATA_DIR, 'password_reset.link_failure', $users[$foundIndex]['email'], 'expired_token');
+        fail('Ссылка недействительна или истекла. Запросите новую.', 401);
+    }
+
+    $email = (string) $users[$foundIndex]['email'];
+    $userId = (string) $users[$foundIndex]['id'];
+    $users[$foundIndex]['pass'] = password_hash($new, PASSWORD_DEFAULT);
+    $users[$foundIndex]['recovery'] = '';
+    $users[$foundIndex]['recoveryAt'] = '';
+    $users[$foundIndex]['resetTokenHash'] = '';
+    $users[$foundIndex]['resetTokenAt'] = '';
+    $freshUser = $users[$foundIndex];
+    /* Сначала отзываем все bearer-сессии: сбой этой записи не оставит старые
+       токены активными после успешной смены пароля. При сбое пользователь
+       пока не меняется, поэтому ссылку можно безопасно использовать повторно. */
+    if (!revoke_user_tokens($DATA_DIR, $userId)) fail('Не удалось закрыть прежние сессии. Пароль не изменён; повторите позже.', 503);
+    if (!write_json(users_file($DATA_DIR), $users)) fail('Сессии закрыты, но новый пароль не сохранился. Ссылка пока пригодна для повтора; попробуйте ещё раз или обратитесь в поддержку.', 503);
+    private_media_revoke_user($DATA_DIR, $userId);
+    security_event($DATA_DIR, 'password_reset.success', $email, 'one_time_link');
+    mail_notify($DATA_DIR, 'password_changed', $email, array('name' => $freshUser['name']),
+        array('kind' => 'password_changed'));
+    $newToken = new_token($DATA_DIR, $userId);
+    private_media_cookie($DATA_DIR, $freshUser, $newToken);
+    respond(array('ok' => true, 'token' => $newToken, 'user' => public_user($freshUser)));
+}
+
 if ($act === 'recovery-reset') {
     $in = body();
-    check_login_rate($DATA_DIR);
     $email = norm_email(isset($in['email']) ? $in['email'] : '');
+    check_login_rate($DATA_DIR, $email, 'recovery');
     $code = isset($in['code']) ? (string) $in['code'] : '';
     $new = isset($in['pass']) ? (string) $in['pass'] : '';
     if (!$email) fail('Введите почту аккаунта.');
@@ -2688,43 +3098,46 @@ if ($act === 'recovery-reset') {
     if (slen($new) < 8) fail('Новый пароль — не короче восьми символов.');
 
     $users = read_users($DATA_DIR);
-    $found = false;
-    $userId = '';
+    $foundIndex = -1;
     foreach ($users as $i => $u) {
-        if (strtolower((string) $u['email']) !== $email) continue;
-        if (!recovery_verify($code, isset($u['recovery']) ? $u['recovery'] : '')) {
-            fail('Код не подошёл. Он выдаётся один раз и действует, пока не сменён.', 403);
-        }
-        $users[$i]['pass'] = password_hash($new, PASSWORD_DEFAULT);
-        /* старый код сгорает: новый выдаётся после входа, в кабинете */
-        $users[$i]['recovery'] = '';
-        $users[$i]['recoveryAt'] = '';
-        $userId = $u['id'];
-        $found = true;
-        break;
+        if (strtolower((string) $u['email']) === $email) { $foundIndex = $i; break; }
     }
-    if (!$found) fail('Аккаунт с такой почтой не найден.', 404);
-    write_json(users_file($DATA_DIR), $users);
+    if ($foundIndex < 0 || !recovery_verify($code, isset($users[$foundIndex]['recovery']) ? $users[$foundIndex]['recovery'] : '')) {
+        security_event($DATA_DIR, 'password_reset.code_failure', $email, 'unknown_or_invalid');
+        fail('Почта или код не подошли. Попробуйте снова или запросите ссылку восстановления.', 401);
+    }
+    $userId = (string) $users[$foundIndex]['id'];
+    $users[$foundIndex]['pass'] = password_hash($new, PASSWORD_DEFAULT);
+    $users[$foundIndex]['recovery'] = '';
+    $users[$foundIndex]['recoveryAt'] = '';
+    $users[$foundIndex]['resetTokenHash'] = '';
+    $users[$foundIndex]['resetTokenAt'] = '';
 
-    /* все прежние сессии закрываются: новый пароль — новая жизнь */
+    /* Новый пароль гасит все прежние сессии и неиспользованные ссылки.
+       Сначала записываем отзыв сессий, затем меняем пароль. */
+    if (!revoke_user_tokens($DATA_DIR, $userId)) fail('Не удалось закрыть прежние сессии. Пароль не изменён; повторите позже.', 503);
+    if (!write_json(users_file($DATA_DIR), $users)) fail('Сессии закрыты, но новый пароль не сохранился. Код восстановления пока пригоден для повтора; попробуйте ещё раз или обратитесь в поддержку.', 503);
     private_media_revoke_user($DATA_DIR, $userId);
-    $tokens = read_json(tokens_file($DATA_DIR), array());
-    if (is_array($tokens)) {
-        foreach ($tokens as $t => $info) {
-            if (isset($info['id']) && $info['id'] === $userId) unset($tokens[$t]);
-        }
-        write_json(tokens_file($DATA_DIR), $tokens);
-    }
-    respond(array('ok' => true, 'token' => new_token($DATA_DIR, $userId)));
+    $freshUser = $users[$foundIndex];
+    security_event($DATA_DIR, 'password_reset.success', $email, 'recovery_code');
+    mail_notify($DATA_DIR, 'password_changed', $email, array('name' => $freshUser['name']),
+        array('dedupe' => 'password-reset:' . $userId . ':' . floor(time() / 300)));
+    $newToken = new_token($DATA_DIR, $userId);
+    private_media_cookie($DATA_DIR, $freshUser, $newToken);
+    respond(array('ok' => true, 'token' => $newToken, 'user' => public_user($freshUser)));
 }
 
 if ($act === 'recovery-request') {
     $in = body();
-    check_rate($DATA_DIR);
     $email = norm_email(isset($in['email']) ? $in['email'] : '');
+    check_login_rate($DATA_DIR, $email, 'recovery');
     $note = text(isset($in['note']) ? $in['note'] : '', 400);
     if (!$email) fail('Введите почту аккаунта.');
     if (slen($note) < 10) fail('Опишите ситуацию: хотя бы десять символов.');
+
+    /* Все успешные ответы совпадают: ни наличие аккаунта, ни ожидающая
+       заявка, ни факт доставки письма не раскрываются анонимному клиенту. */
+    $genericMessage = 'Если аккаунт с этой почтой существует, инструкции придут на неё, если почта проекта доступна. Иначе это сообщение можно проигнорировать.';
 
     $users = read_users($DATA_DIR);
     $name = '';
@@ -2737,8 +3150,9 @@ if ($act === 'recovery-request') {
 
     $list = read_recovery_requests($DATA_DIR);
     foreach ($list as $r) {
-        if ($r['email'] === $email && $r['status'] === 'open') {
-            fail('Заявка уже отправлена и ждёт решения редакции.');
+        if (isset($r['email'], $r['status']) && strtolower((string) $r['email']) === $email && $r['status'] === 'open') {
+            security_event($DATA_DIR, 'password_reset.legacy_request', $email, 'already_open');
+            respond(array('ok' => true, 'message' => $genericMessage));
         }
     }
     $req = array(
@@ -2754,7 +3168,8 @@ if ($act === 'recovery-request') {
     $list[] = $req;
     if (!write_json(recovery_requests_file($DATA_DIR), $list)) fail('Не удалось сохранить заявку.', 500);
 
-    /* если почта на домене уже подключена, код уходит письмом автоматически */
+    /* Если почта проекта подключена, код уходит автоматически. Результат
+       доставки не отправляем клиенту, чтобы не раскрывать наличие аккаунта. */
     $mailSent = false;
     if ($name !== '') {
         foreach ($users as $i => $u) {
@@ -2762,7 +3177,10 @@ if ($act === 'recovery-request') {
             $code = recovery_code_new();
             $users[$i]['recovery'] = recovery_hash($code);
             $users[$i]['recoveryAt'] = date('c');
-            write_json(users_file($DATA_DIR), $users);
+            if (!write_json(users_file($DATA_DIR), $users)) {
+                security_event($DATA_DIR, 'password_reset.legacy_request', $email, 'code_not_persisted');
+                break;
+            }
             $mailSent = mail_send(
                 $email,
                 'Код восстановления доступа — Смена контента',
@@ -2772,16 +3190,14 @@ if ($act === 'recovery-request') {
                 '',
                 'kod'
             );
+            security_event($DATA_DIR, 'password_reset.legacy_request', $email,
+                $mailSent ? 'code_sent' : 'delivery_failed');
             break;
         }
+    } else {
+        security_event($DATA_DIR, 'password_reset.legacy_request', $email, 'unknown_account');
     }
-    /* В ответ анонимному посетителю не отдаём ни имя, ни заметку: иначе
-       по любому адресу можно проверить, есть ли тут аккаунт и как зовут человека. */
-    respond(array('ok' => true, 'mailSent' => $mailSent, 'request' => array(
-        'id' => $req['id'],
-        'status' => $req['status'],
-        'createdAt' => $req['createdAt'],
-    )));
+    respond(array('ok' => true, 'message' => $genericMessage));
 }
 
 if ($act === 'recovery-queue') {
@@ -3493,8 +3909,8 @@ if ($act === 'card-grant') {
             if (isset($c['number']) && (string) $c['number'] === $number) fail('Такой номер карты уже занят.', 409);
         }
     }
-    $award = points_award_rule($DATA_DIR, $id, 'card.issued', $me['email'], 'Пресс-карта выдана редакцией', 'card-grant:' . $id);
-    if (empty($award['ok'])) fail('Баллы не записаны, карта не выдана. ' . $award['error'], 500);
+    $award = points_award_rule($DATA_DIR, $id, 'card.issued', $me['email'], 'Пресс-карта оформлена редакцией', 'card-grant:' . $id);
+    if (empty($award['ok'])) fail('Баллы не записаны, пресс-карта не оформлена. ' . $award['error'], 500);
 
     $year = date('Y');
     if ($number === '') $number = card_number_next($cards, $year);
@@ -3511,15 +3927,18 @@ if ($act === 'card-grant') {
         'status' => 'issued',
         'number' => $number,
         'verifyCode' => card_verify_code_new($cards),
-        'note' => 'Выдана редакцией вручную: ' . $me['name'],
+        'note' => 'Оформлена редакцией вручную: ' . $me['name'],
         'createdAt' => $now,
         'decidedAt' => $now,
         'decidedBy' => $me['email'],
-        'issuedAt' => $now,
+        'approvedAt' => $now,
+        'issuedAt' => $now, /* дата решения, оставлена для старых клиентов */
+        'handedOverAt' => null,
+        'handedOverPlace' => '',
         'validUntil' => card_add_months($now, CARD_VALID_MONTHS),
-        'history' => array(array('at' => $now, 'by' => $me['email'], 'decision' => 'issued', 'note' => 'Выдана редакцией вручную')),
+        'history' => array(array('at' => $now, 'by' => $me['email'], 'decision' => 'approved', 'note' => 'Оформлена редакцией вручную; передачу фиксируют отдельно')),
     );
-    if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось выдать карту.', 500);
+    if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось оформить пресс-карту.', 500);
     audit_log($DATA_DIR, $me['name'], 'card-grant', 'карта ' . $number . ' — ' . $target['name']);
 
     $editorial = null;
@@ -3834,7 +4253,7 @@ if ($act === 'points-rules') {
 
 if ($act === 'points-history') {
     $in = body();
-    $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : (isset($_GET['token']) ? (string) $_GET['token'] : ''));
+    $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
     $targetId = text(isset($in['userId']) ? $in['userId'] : '', 40);
     if ($targetId === '' || $targetId === $me['id']) {
@@ -4065,6 +4484,8 @@ if ($act === 'boss-grant') {
         foreach ($users as $i => $u) if ($u['email'] === $email) {
             $users[$i]['confirm'] = password_hash($code, PASSWORD_DEFAULT);
             $users[$i]['confirmAt'] = date('c');
+            $users[$i]['confirmSentAt'] = date('c');
+            $users[$i]['confirmTries'] = 0;
         }
         if (!write_json(users_file($DATA_DIR), $users)) fail('Роль сохранена, но код подтверждения не записан. Запросите письмо в кабинете.', 500);
         $mailSent = mail_notify($DATA_DIR, 'confirm_code', $email, array('name' => 'коллега', 'code' => $code,
@@ -4189,7 +4610,7 @@ if ($act === 'mail-save') {
    воспользоваться кто угодно: подменить SMTP и уводить коды подтверждения.
    Теперь нужен пароль редакции — он есть только у владельца проекта. */
 if ($act === 'mail-setup') {
-    $params = array_merge(body(), $_GET);
+    $params = body();
     $me = require_confirm($DATA_DIR, $params, 'mail.manage');
 
     $host = text(isset($params['host']) ? $params['host'] : '', 120);
@@ -4260,7 +4681,7 @@ if ($act === 'mail-setup') {
    её принял — запись в настройки. Так рабочая почта не ломается из-за
    неподтверждённого домена: при ошибке остаётся прежний отправитель. */
 if ($act === 'mail-from') {
-    $in = array_merge(body(), $_GET);
+    $in = body();
     $me = require_confirm($DATA_DIR, $in, 'mail.manage');
     $from = norm_email(isset($in['from']) ? $in['from'] : '');
     if (!$from) fail('Укажите адрес отправителя.');
@@ -4350,6 +4771,7 @@ if ($act === 'confirm-send') {
     $user = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$user) fail('Нужно войти в аккаунт.', 401);
     if (!empty($user['emailVerified'])) respond(array('ok' => true, 'already' => true, 'mailSent' => false));
+    check_login_rate($DATA_DIR, isset($user['email']) ? $user['email'] : '', 'confirm');
 
     $last = strtotime((string) (isset($user['confirmSentAt']) ? $user['confirmSentAt'] : ''));
     if ($last && (time() - $last) < 45) {
@@ -4367,6 +4789,7 @@ if ($act === 'confirm-send') {
         $users[$i]['confirm'] = password_hash($code, PASSWORD_DEFAULT);
         $users[$i]['confirmAt'] = date('c');
         $users[$i]['confirmSentAt'] = date('c');
+        $users[$i]['confirmTries'] = 0;
         $email = $u['email'];
         break;
     }
@@ -4378,7 +4801,11 @@ if ($act === 'confirm-send') {
         'minutes' => 30,
         'link' => 'https://smenakontenta.ru/cabinet/',
     ));
-    if (!$sent) fail('Сервер почты не принял письмо. Проверьте настройки в админке.', 502);
+    if (!$sent) {
+        security_event($DATA_DIR, 'email.confirm_mail_failed', $email, 'delivery_failed');
+        fail('Сервер почты не принял письмо. Проверьте настройки в админке.', 502);
+    }
+    security_event($DATA_DIR, 'email.confirm_sent', $email, 'resend');
     respond(array('ok' => true, 'mailSent' => true, 'email' => $email));
 }
 
@@ -4386,13 +4813,41 @@ if ($act === 'confirm-check') {
     $in = body();
     $user = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$user) fail('Нужно войти в аккаунт.', 401);
+    check_login_rate($DATA_DIR, isset($user['email']) ? $user['email'] : '', 'confirm');
     $code = preg_replace('/[^0-9]/', '', (string) (isset($in['code']) ? $in['code'] : ''));
     if (strlen($code) !== 6) fail('Код — шесть цифр из письма.');
 
+    $tries = isset($user['confirmTries']) ? (int) $user['confirmTries'] : 0;
+    if ($tries >= 5) {
+        security_event($DATA_DIR, 'email.confirm_locked', $user['email'], 'too_many_codes');
+        fail('Слишком много попыток. Запросите новое письмо.', 429);
+    }
+    $sentAt = !empty($user['confirmAt']) ? strtotime((string) $user['confirmAt']) : false;
+    if (!$sentAt || time() - $sentAt > 30 * 60) {
+        $users = read_users($DATA_DIR);
+        foreach ($users as $i => $row) {
+            if ($row['id'] !== $user['id']) continue;
+            $users[$i]['confirm'] = '';
+            $users[$i]['confirmTries'] = 0;
+            break;
+        }
+        if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось закрыть устаревший код. Повторите позже.', 503);
+        security_event($DATA_DIR, 'email.confirm_expired', $user['email'], 'challenge_expired');
+        fail('Код устарел. Запросите новое письмо.', 401);
+    }
+
     $hash = isset($user['confirm']) ? (string) $user['confirm'] : '';
-    if ($hash === '' || !password_verify($code, $hash)) fail('Код не подошёл. Проверьте письмо.', 403);
-    $sentAt = strtotime((string) (isset($user['confirmAt']) ? $user['confirmAt'] : ''));
-    if ($sentAt && (time() - $sentAt) > 30 * 60) fail('Код устарел. Запросите новое письмо.', 403);
+    if ($hash === '' || !password_verify($code, $hash)) {
+        $users = read_users($DATA_DIR);
+        foreach ($users as $i => $row) {
+            if ($row['id'] !== $user['id']) continue;
+            $users[$i]['confirmTries'] = $tries + 1;
+            break;
+        }
+        if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось записать попытку. Повторите позже.', 503);
+        security_event($DATA_DIR, 'email.confirm_failure', $user['email'], 'wrong_code');
+        fail('Код не подошёл. Проверьте письмо или запросите новое.', 401);
+    }
 
     $users = read_users($DATA_DIR);
     foreach ($users as $i => $u) {
@@ -4400,6 +4855,7 @@ if ($act === 'confirm-check') {
         $users[$i]['emailVerified'] = true;
         $users[$i]['confirmedAt'] = date('c');
         $users[$i]['confirm'] = '';
+        $users[$i]['confirmTries'] = 0;
         if (isset($users[$i]['status']) && $users[$i]['status'] === 'pending_email') {
             $users[$i]['status'] = 'active';
         }
@@ -4413,6 +4869,7 @@ if ($act === 'confirm-check') {
             'link' => 'https://smenakontenta.ru/cabinet/',
         ), array('dedupe' => 'welcome:' . $confirmed['id']));
         audit_log($DATA_DIR, $confirmed['email'], 'почта подтверждена', 'аккаунт ' . $confirmed['id']);
+        security_event($DATA_DIR, 'email.confirm_success', $confirmed['email'], 'verified');
     }
     respond(array('ok' => true, 'verified' => true, 'user' => isset($confirmed) ? public_user($confirmed) : null));
 }
@@ -4471,6 +4928,11 @@ if ($act === 'support-send') {
         'mailed' => false,
     );
 
+    /* Сначала надёжно сохраняем обращение. Сбой SMTP не должен привести к
+       тому, что письмо ушло, а сам вопрос потерялся. */
+    $tickets[] = $ticket;
+    if (!write_json(support_file($DATA_DIR), $tickets)) fail('Не удалось сохранить обращение.', 500);
+
     $cfg = smtp_config($DATA_DIR);
     if (smtp_configured($DATA_DIR) && $cfg['notify'] !== '') {
         $support_from = mail_from_kind('support');
@@ -4480,19 +4942,20 @@ if ($act === 'support-send') {
         $sent = smtp_send_mail(
             $cfg,
             $cfg['notify'],
-            'Поддержка: ' . $ticket['topic'] . ' — ' . $name,
-            "Новое обращение с сайта.\n\n" .
-            "От: " . $name . " <" . $email . ">\n" .
-            "Тема: " . $ticket['topic'] . "\n" .
+            'Поддержка: новое обращение',
+            "Получено новое обращение в поддержку.\n\n" .
             "Номер: " . $ticket['id'] . "\n\n" .
-            $message . "\n\n" .
-            "Ответить можно прямо на это письмо — адрес автора в поле «От».\n"
+            "Откройте панель проекта и раздел «Обращения авторов», чтобы прочитать и обработать его.\n" .
+            "Не отвечайте на это уведомление: ответ отправляется автору из панели.\n"
         );
         $ticket['mailed'] = !empty($sent['ok']);
+        if ($ticket['mailed']) {
+            $tickets[count($tickets) - 1]['mailed'] = true;
+            /* При редком отказе записи отметки само обращение уже сохранено;
+               не превращаем успешную отправку уведомления в ошибку формы. */
+            write_json(support_file($DATA_DIR), $tickets);
+        }
     }
-
-    $tickets[] = $ticket;
-    if (!write_json(support_file($DATA_DIR), $tickets)) fail('Не удалось сохранить обращение.', 500);
 
     respond(array('ok' => true, 'ticket' => public_support($ticket)));
 }
@@ -4542,9 +5005,9 @@ if ($act === 'support-close') {
         $sent = mail_send(
             $person['email'],
             'Ответ поддержки — Смена контента',
-            "Здравствуйте, " . $person['name'] . "!\n\n" . $answer . "\n\n" .
-            "Ваш вопрос: " . $person['message'] . "\n\n" .
-            "Ответить можно на это письмо.\n\n—\nСмена контента\nhttps://smenakontenta.ru\n",
+            "Здравствуйте!\n\n" . $answer . "\n\n" .
+            "Номер обращения: " . $person['id'] . "\n\n" .
+            "—\nСмена контента\nhttps://smenakontenta.ru\n",
             '',
             'support'
         );
@@ -4555,87 +5018,115 @@ if ($act === 'support-close') {
 
 if ($act === 'login') {
     $in = body();
-    check_login_rate($DATA_DIR);
     $email = norm_email(isset($in['email']) ? $in['email'] : '');
+    check_login_rate($DATA_DIR, $email, 'login');
     $pass = isset($in['pass']) ? (string) $in['pass'] : '';
     if (!$email || $pass === '') fail('Введите почту и пароль.');
 
-    $users = read_users($DATA_DIR);
-    foreach ($users as $u) {
-        if (strtolower((string) $u['email']) === $email) {
-            if (!password_verify($pass, (string) $u['pass'])) {
-                fail('Пароль не подошёл. Проверьте раскладку и регистр.', 403);
-            }
-            if (isset($u['status']) && $u['status'] === 'suspended') {
-                fail('Аккаунт приостановлен. Напишите в поддержку — разберёмся.', 403);
-            }
-            /* Вторая ступень для тех, кто её включил: пароль проверен, но
-               токен ещё не выдаём — сначала код на почту. */
-            if (!empty($u['twofa'])) {
-                $code = (string) random_int(100000, 999999);
-                $users2 = read_users($DATA_DIR);
-                foreach ($users2 as $i => $row) {
-                    if ($row['id'] !== $u['id']) continue;
-                    $users2[$i]['twofaCode'] = password_hash($code, PASSWORD_DEFAULT);
-                    $users2[$i]['twofaAt'] = date('c');
-                    $users2[$i]['twofaTries'] = 0;
-                    break;
-                }
-                write_json(users_file($DATA_DIR), $users2);
-                mail_notify($DATA_DIR, 'login_code', $u['email'], array(
-                    'name' => $u['name'], 'code' => $code, 'minutes' => 10,
-                    'link' => 'https://smenakontenta.ru/join#login',
-                ), array('dedupe' => 'twofa:' . $u['id'] . ':' . floor(time() / 60)));
-                respond(array('ok' => true, 'needCode' => true, 'email' => $u['email'],
-                    'message' => 'Код подтверждения отправлен на ' . $u['email'] . '. Он действует 10 минут.'));
-            }
-            touch_activity($DATA_DIR, $u['id']);
-            $newToken = new_token($DATA_DIR, $u['id']);
-            private_media_cookie($DATA_DIR, $u, $newToken);
-            respond(array('ok' => true, 'user' => public_user($u), 'token' => $newToken));
-        }
+    $matched = null;
+    $loginUsers = read_users($DATA_DIR);
+    foreach ($loginUsers as $row) {
+        if ($matched === null && strtolower((string) $row['email']) === $email) $matched = $row;
     }
-    fail('Аккаунт с такой почтой не найден. Зарегистрируйтесь — это минута.', 404);
+    if (!$matched) {
+        /* Сохраняем одну проверку password_hash и для неизвестного адреса,
+           чтобы ответ не выдавал аккаунт только по времени выполнения. */
+        dummy_password_verify($pass, $loginUsers);
+        security_event($DATA_DIR, 'login.failure', $email, 'unknown_account');
+        fail('Почта или пароль не подошли. Если вы забыли пароль, откройте восстановление доступа.', 401);
+    }
+    if (!password_verify($pass, (string) (isset($matched['pass']) ? $matched['pass'] : ''))) {
+        security_event($DATA_DIR, 'login.failure', $email, 'password_mismatch');
+        fail('Почта или пароль не подошли. Если вы забыли пароль, откройте восстановление доступа.', 401);
+    }
+    if (isset($matched['status']) && $matched['status'] === 'suspended') {
+        security_event($DATA_DIR, 'login.failure', $email, 'suspended_account');
+        fail('Почта или пароль не подошли. Если вы забыли пароль, откройте восстановление доступа.', 401);
+    }
+
+    /* Вторая ступень для тех, кто её включил: токен не выдаём до проверки кода. */
+    if (!empty($matched['twofa'])) {
+        $code = (string) random_int(100000, 999999);
+        $users = read_users($DATA_DIR);
+        foreach ($users as $i => $row) {
+            if ($row['id'] !== $matched['id']) continue;
+            $users[$i]['twofaCode'] = password_hash($code, PASSWORD_DEFAULT);
+            $users[$i]['twofaAt'] = date('c');
+            $users[$i]['twofaTries'] = 0;
+            break;
+        }
+        if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось подготовить код входа. Повторите попытку.', 503);
+        $sent = mail_notify($DATA_DIR, 'login_code', $matched['email'], array(
+            'name' => $matched['name'], 'code' => $code, 'minutes' => 10,
+            'link' => 'https://smenakontenta.ru/join#login',
+        ), array('dedupe' => 'twofa:' . $matched['id'] . ':' . floor(time() / 60)));
+        if (!$sent) {
+            security_event($DATA_DIR, 'login.2fa_mail_failed', $email, 'delivery_failed');
+            fail('Не удалось отправить код входа. Попробуйте позже или обратитесь в поддержку.', 503);
+        }
+        security_event($DATA_DIR, 'login.2fa_challenge', $email, 'password_accepted');
+        respond(array('ok' => true, 'needCode' => true, 'email' => $matched['email'],
+            'message' => 'Код подтверждения отправлен на ' . $matched['email'] . '. Он действует 10 минут.'));
+    }
+    touch_activity($DATA_DIR, $matched['id']);
+    $newToken = new_token($DATA_DIR, $matched['id']);
+    private_media_cookie($DATA_DIR, $matched, $newToken);
+    security_event($DATA_DIR, 'login.success', $email, 'password');
+    respond(array('ok' => true, 'user' => public_user($matched), 'token' => $newToken));
 }
 
 /* Вторая ступень входа: почта + код из письма. Пароль уже проверен. */
 if ($act === 'login-2fa') {
     $in = body();
-    check_login_rate($DATA_DIR);
     $email = norm_email(isset($in['email']) ? $in['email'] : '');
+    check_login_rate($DATA_DIR, $email, 'login');
     $code = preg_replace('/[^0-9]/', '', (string) (isset($in['code']) ? $in['code'] : ''));
     if (!$email || strlen($code) !== 6) fail('Введите почту и шесть цифр из письма.');
     $users = read_users($DATA_DIR);
     foreach ($users as $i => $u) {
         if (strtolower((string) $u['email']) !== $email) continue;
-        if (empty($u['twofa']) || empty($u['twofaCode'])) fail('Для этого аккаунта код не запрашивался. Войдите заново.', 409);
+        if (empty($u['twofa']) || empty($u['twofaCode'])) {
+            security_event($DATA_DIR, 'login.2fa_failure', $email, 'missing_challenge');
+            fail('Код не подошёл или вход нужно начать заново.', 401);
+        }
         $tries = isset($u['twofaTries']) ? (int) $u['twofaTries'] : 0;
-        if ($tries >= 5) fail('Слишком много попыток. Запросите новый код: войдите с паролем заново.', 429);
-        $sentAt = strtotime((string) $u['twofaAt']);
-        if ($sentAt && (time() - $sentAt) > 15 * 60) fail('Код устарел. Войдите с паролем заново.', 403);
+        if ($tries >= 5) {
+            security_event($DATA_DIR, 'login.2fa_locked', $email, 'too_many_codes');
+            fail('Слишком много попыток. Начните вход заново.', 429);
+        }
+        $sentAt = strtotime((string) (isset($u['twofaAt']) ? $u['twofaAt'] : ''));
+        if (!$sentAt || (time() - $sentAt) > 10 * 60) {
+            security_event($DATA_DIR, 'login.2fa_expired', $email, 'challenge_expired');
+            fail('Код не подошёл или вход нужно начать заново.', 401);
+        }
         if (!password_verify($code, (string) $u['twofaCode'])) {
             $users[$i]['twofaTries'] = $tries + 1;
-            write_json(users_file($DATA_DIR), $users);
-            fail('Код не подошёл. Проверьте письмо.', 403);
+            if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось записать попытку. Повторите позже.', 503);
+            security_event($DATA_DIR, 'login.2fa_failure', $email, 'wrong_code');
+            fail('Код не подошёл или вход нужно начать заново.', 401);
         }
         $users[$i]['twofaCode'] = '';
         $users[$i]['twofaAt'] = '';
         $users[$i]['twofaTries'] = 0;
-        write_json(users_file($DATA_DIR), $users);
+        if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось завершить вход. Повторите позже.', 503);
         touch_activity($DATA_DIR, $u['id']);
         audit_log($DATA_DIR, $u['email'], 'вход по коду', 'двухфакторная проверка пройдена');
+        security_event($DATA_DIR, 'login.success', $email, 'two_factor');
         $newToken = new_token($DATA_DIR, $u['id']);
-            private_media_cookie($DATA_DIR, $u, $newToken);
-            respond(array('ok' => true, 'user' => public_user($u), 'token' => $newToken));
+        private_media_cookie($DATA_DIR, $u, $newToken);
+        respond(array('ok' => true, 'user' => public_user($u), 'token' => $newToken));
     }
-    fail('Аккаунт с такой почтой не найден.', 404);
+    security_event($DATA_DIR, 'login.2fa_failure', $email, 'unknown_account');
+    fail('Код не подошёл или вход нужно начать заново.', 401);
 }
 
 if ($act === 'twofa-enable') {
     $in = body();
     $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
+    check_login_rate($DATA_DIR, isset($me['email']) ? $me['email'] : '', 'reauth');
     if (!password_verify((string) (isset($in['pass']) ? $in['pass'] : ''), (string) $me['pass'])) {
+        security_event($DATA_DIR, 'auth.reauth_failure', $me['email'], 'twofa_enable');
         fail('Пароль не подошёл.', 403);
     }
     /* Без почты код некуда отправить — включишь проверку и не войдёшь сам. */
@@ -4651,6 +5142,7 @@ if ($act === 'twofa-enable') {
     }
     if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось включить проверку.', 500);
     audit_log($DATA_DIR, $me['email'], 'двухфакторный вход', 'включён');
+    security_event($DATA_DIR, 'auth.reauth_success', $me['email'], 'twofa_enable');
     respond(array('ok' => true, 'twofa' => true));
 }
 
@@ -4658,7 +5150,9 @@ if ($act === 'twofa-disable') {
     $in = body();
     $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
+    check_login_rate($DATA_DIR, isset($me['email']) ? $me['email'] : '', 'reauth');
     if (!password_verify((string) (isset($in['pass']) ? $in['pass'] : ''), (string) $me['pass'])) {
+        security_event($DATA_DIR, 'auth.reauth_failure', $me['email'], 'twofa_disable');
         fail('Пароль не подошёл.', 403);
     }
     $users = read_users($DATA_DIR);
@@ -4670,12 +5164,14 @@ if ($act === 'twofa-disable') {
     }
     if (!write_json(users_file($DATA_DIR), $users)) fail('Не удалось выключить проверку.', 500);
     audit_log($DATA_DIR, $me['email'], 'двухфакторный вход', 'выключен');
+    security_event($DATA_DIR, 'auth.reauth_success', $me['email'], 'twofa_disable');
     respond(array('ok' => true, 'twofa' => false));
 }
 
 if ($act === 'me') {
     $in = body();
-    $token = isset($in['token']) ? (string) $in['token'] : (isset($_GET['token']) ? (string) $_GET['token'] : '');
+    /* Bearer-секрет принимается только в теле запроса, не в URL/логах. */
+    $token = isset($in['token']) ? (string) $in['token'] : '';
     $user = user_by_token($DATA_DIR, $token);
     if (!$user) fail('Сессии нет — нужно войти заново.', 401);
     if (isset($user['status']) && $user['status'] === 'suspended') {
@@ -4696,8 +5192,8 @@ if ($act === 'logout') {
     private_media_clear_cookie($DATA_DIR);
     $token = isset($in['token']) ? (string) $in['token'] : '';
     $tokens = read_json(tokens_file($DATA_DIR), array());
-    if (is_array($tokens) && isset($tokens[$token])) {
-        unset($tokens[$token]);
+    if (is_array($tokens)) {
+        unset($tokens[$token], $tokens[hash('sha256', (string) $token)]);
         write_json(tokens_file($DATA_DIR), $tokens);
     }
     respond(array('ok' => true));
@@ -4712,8 +5208,12 @@ if ($act === 'account-delete') {
     $in = body();
     $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
+    check_login_rate($DATA_DIR, isset($me['email']) ? $me['email'] : '', 'reauth');
     $pass = isset($in['pass']) ? (string) $in['pass'] : '';
-    if (!password_verify($pass, (string) $me['pass'])) fail('Пароль не подошёл — удаление отменено.', 403);
+    if (!password_verify($pass, (string) $me['pass'])) {
+        security_event($DATA_DIR, 'auth.reauth_failure', $me['email'], 'account_delete');
+        fail('Пароль не подошёл — удаление отменено.', 403);
+    }
     $word = supper(trim((string) (isset($in['confirm']) ? $in['confirm'] : '')));
     if ($word !== 'УДАЛИТЬ') fail('Напишите слово УДАЛИТЬ в поле подтверждения.', 400);
     if ((isset($me['access']) ? $me['access'] : '') === 'Директор') {
@@ -4804,6 +5304,7 @@ if ($act === 'account-delete') {
     $backup = backup_maybe_run($DATA_DIR, true);
     audit_log($DATA_DIR, 'аккаунт №' . $number, 'удаление аккаунта',
         'по запросу владельца; материалы сохранены без привязки; копия: ' . (isset($backup['date']) ? $backup['date'] : '—'));
+    security_event($DATA_DIR, 'auth.reauth_success', $me['email'], 'account_delete');
     respond(array('ok' => true, 'deleted' => true, 'number' => $number));
 }
 
@@ -4876,7 +5377,50 @@ if ($act === 'private-media') {
     $record = private_media_record($DATA_DIR, isset($_GET['id']) ? (string) $_GET['id'] : '');
     if (!$record) { fail('Документ не найден.', 404); }
     if (!private_media_can_view($DATA_DIR, $viewer, $record)) fail('Этот документ доступен только владельцу и ответственной редакции.', 403);
-    private_media_serve($DATA_DIR, $record);
+    private_media_serve($DATA_DIR, $record, !empty($_GET['download']), 'private-document.' . (string) $record['ext']);
+}
+
+if ($act === 'document-file') {
+    $viewer = private_media_user($DATA_DIR);
+    if (!$viewer) fail('Войдите, чтобы открыть личный документ.', 401);
+    $documentId = text(isset($_GET['id']) ? (string) $_GET['id'] : '', 60);
+    $document = null;
+    foreach (dv_read_documents($DATA_DIR) as $candidate) {
+        if ((string) (isset($candidate['id']) ? $candidate['id'] : '') === $documentId) { $document = $candidate; break; }
+    }
+    if (!$document) fail('Документ не найден.', 404);
+    $isOwner = (string) (isset($document['ownerId']) ? $document['ownerId'] : '') === (string) $viewer['id'];
+    if ($isOwner && (string) (isset($document['type']) ? $document['type'] : '') === 'press_card' &&
+        !empty($document['metadata']['cardId']) && !can($viewer, 'cards.issue')) {
+        fail('Печатный PDF пресс-карты хранится у редакции. Владельцу доступна онлайн-проверка номера и кода.', 403);
+    }
+    $isReviewOnly = can($viewer, 'docs.manage') &&
+        (string) (isset($document['source']) ? $document['source'] : '') === 'admin_upload' &&
+        (string) (isset($document['status']) ? $document['status'] : '') === 'pending_review';
+    if (!$isOwner && !can($viewer, 'docs.view') && !$isReviewOnly) fail('Документ доступен владельцу, сотрудникам с docs.view и проверяющим только в рамках назначенной очереди.', 403);
+    if ($isOwner && in_array((string) (isset($document['status']) ? $document['status'] : ''), array('pending_review', 'rejected'), true) &&
+        !can($viewer, 'docs.view') && !$isReviewOnly) {
+        fail('Документ ещё не опубликован в личном кабинете.', 404);
+    }
+    if (!dv_document_file_ok($DATA_DIR, $document)) fail('Файл изменён или не прошёл проверку целостности.', 409);
+    if (!$isOwner && !can($viewer, 'docs.view') && $isReviewOnly) {
+        audit_log($DATA_DIR, (string) $viewer['email'], 'просмотр PDF для редакционной проверки', (string) $documentId);
+    }
+    $media = private_media_record($DATA_DIR, (string) $document['fileId']);
+    if (!$media) fail('Файл документа не найден.', 404);
+    $path = private_media_dir($DATA_DIR) . '/' . $media['id'] . '.bin';
+    $filename = basename(str_replace(array("\r", "\n", '"', "\\"), '', (string) $document['filename']));
+    if ($filename === '' || $filename === '.') $filename = 'document.pdf';
+    $fallback = preg_replace('/[^A-Za-z0-9._-]/', '_', $filename);
+    $mode = !empty($_GET['download']) && (string) $_GET['download'] === '1' ? 'attachment' : 'inline';
+    header('Content-Type: application/pdf');
+    header("Content-Disposition: " . $mode . "; filename=\"" . $fallback . "\"; filename*=UTF-8''" . rawurlencode($filename));
+    header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');
+    header("Content-Security-Policy: default-src 'none'; sandbox");
+    header('Content-Length: ' . filesize($path));
+    readfile($path);
+    exit;
 }
 
 if ($act === 'media') {
@@ -5090,5 +5634,6 @@ if (ai_routes($act, $DATA_DIR)) exit;
 if (hiring_routes($act, $DATA_DIR)) exit;
 if (school_routes($act, $DATA_DIR)) exit;
 if (school_platform_routes($act, $DATA_DIR)) exit;
+if (editorial_control_routes($act, $DATA_DIR)) exit;
 
 fail('Неизвестное действие. Доступны: state, submit, reg, login, me, profile-save, media-upload, queue, review, card-request, mailboxes, mail-list, mail-send, hiring-apply, school-apply, selftest.', 404);

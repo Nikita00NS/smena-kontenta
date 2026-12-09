@@ -8,8 +8,9 @@
    они слишком тяжёлые для лимита хостинга — об этом сказано в документации.
 
    Копия считается готовой только после проверки SHA-256 каждого файла.
-   Пока проверка не прошла, маркер дня не обновляется и старые копии не
-   удаляются.
+   Пока проверка не прошла, маркер дня не обновляется и механизм создания
+   копии не удаляет прежние. Отдельный ежедневный CLI-прогон удаляет их по
+   возрасту после 14 суток, даже если новых запросов к API не было.
    ========================================================================== */
 
 function backup_dir($dir) { return $dir . '/backup'; }
@@ -54,6 +55,38 @@ function backup_verify($dir, $date) {
         }
     }
     return array('ok' => !$errors, 'date' => $date, 'files' => count($manifest['files']), 'errors' => $errors);
+}
+
+function backup_prune_old($dir, $now = null) {
+    $now = $now === null ? time() : (int) $now;
+    $cutoff = $now - 14 * 86400;
+    $removed = 0;
+    foreach ((array) glob(backup_dir($dir) . '/*', GLOB_ONLYDIR) as $old) {
+        $name = basename($old);
+        if (!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/', $name)) continue;
+
+        /* Успешная копия хранит точный timestamp в манифесте. Для неполной
+           копии используем mtime, чтобы она тоже не зависала навсегда. */
+        $manifestFile = $old . '/manifest.json';
+        $createdAt = false;
+        if (is_file($manifestFile)) {
+            $manifest = json_decode((string) @file_get_contents($manifestFile), true);
+            if (is_array($manifest) && isset($manifest['at'])) {
+                $createdAt = strtotime((string) $manifest['at']);
+            }
+        }
+        if ($createdAt === false) {
+            $createdAt = @filemtime($manifestFile);
+            if ($createdAt === false) $createdAt = @filemtime($old);
+        }
+        if ($createdAt === false || $createdAt > $cutoff) continue;
+
+        foreach ((array) glob($old . '/private/*.bin') as $file) @unlink($file);
+        @rmdir($old . '/private');
+        foreach ((array) glob($old . '/*') as $file) @unlink($file);
+        if (@rmdir($old)) $removed++;
+    }
+    return $removed;
 }
 
 function backup_maybe_run($dir, $force = false) {
@@ -111,18 +144,9 @@ function backup_maybe_run($dir, $force = false) {
     }
     @file_put_contents($marker, $today);
 
-    /* старые копии убираем только после успешной новой: 14 дней достаточно,
-       чтобы вернуть случайную правку */
-    $keep_from = date('Y-m-d', time() - 14 * 86400);
-    foreach ((array) glob($base . '/*', GLOB_ONLYDIR) as $old) {
-        $name = basename($old);
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $name)) continue;
-        if ($name >= $keep_from) continue;
-        foreach ((array) glob($old . '/private/*.bin') as $f) @unlink($f);
-        @rmdir($old . '/private');
-        foreach ((array) glob($old . '/*') as $f) @unlink($f);
-        @rmdir($old);
-    }
+    /* Убираем старые копии только после успешной новой. Ежедневная CLI-задача
+       также вызывает эту очистку, даже если в этот день не было запросов к API. */
+    backup_prune_old($dir);
 
     return array('ok' => true, 'saved' => $saved, 'bytes' => $bytes, 'date' => $today, 'verified' => true);
 }

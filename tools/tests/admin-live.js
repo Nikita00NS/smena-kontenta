@@ -140,12 +140,41 @@ function check(name, cond, extra) {
   consents.push({ id: "consent_sim_2", userId: meUser.id, kind: "distribution", status: "approved",
     name: meUser.name, email: meUser.email, scan: "", createdAt: new Date(Date.now() - 1000).toISOString(), history: [] });
   await php.writeFile("/smena-data/consents.json", JSON.stringify(consents));
+  const approvedAt = new Date(Date.now() - 86400000).toISOString();
+  const validUntil = new Date(Date.now() + 31536000000).toISOString();
+  await php.writeFile("/smena-data/cards.json", JSON.stringify({
+    card_ui_personal: {
+      id: "card_ui_personal", userId: meUser.id, authorName: "Личная Карта",
+      authorRegion: "moskva", authorRole: "Автор текстов", byRole: false, posts: [],
+      status: "issued", number: "СК-2026-0091", verifyCode: "ABCD2291",
+      createdAt: approvedAt, decidedAt: approvedAt, approvedAt, issuedAt: approvedAt,
+      validUntil, handedOverAt: null, handedOverPlace: "", issuePlace: "Москва, редакция",
+      delivery: { method: "personal", fullName: "Личная Карта", phone: "9000000000", city: "Москва" },
+      dispatch: { tracking: "", sentAt: "" }, note: "", history: [],
+    },
+    card_ui_postal: {
+      id: "card_ui_postal", userId: meUser.id, authorName: "Почтовая Карта",
+      authorRegion: "moskva", authorRole: "Автор текстов", byRole: false, posts: [],
+      status: "issued", number: "СК-2026-0092", verifyCode: "ABCD2292",
+      createdAt: approvedAt, decidedAt: approvedAt, approvedAt, issuedAt: approvedAt,
+      validUntil, handedOverAt: null, handedOverPlace: "", issuePlace: "Почта России",
+      delivery: { method: "post", fullName: "Почтовая Карта", phone: "9000000001",
+        city: "Москва", index: "123456", address: "Москва, ул. Примерная, д. 1" },
+      dispatch: { tracking: "RU1234567890", sentAt: "" }, note: "", history: [],
+    },
+  }));
   const peopleSnapshot = await call("users", { token });
   const simulatedPerson = (peopleSnapshot.users || []).find((u) => u.id === meUser.id);
   check("список людей отдаёт раздельные статусы согласий",
     !!simulatedPerson && simulatedPerson.consent === "pending" && simulatedPerson.distributionConsent === "approved", simulatedPerson);
   check("заявки человека агрегированы для фильтра людей",
     !!simulatedPerson && simulatedPerson.hasRequests === true && simulatedPerson.recoveryOpen === false, simulatedPerson);
+  const externalDocumentRequest = await call("document-request-external", {
+    token, confirm, userId: meUser.id, requesterName: "Тестовая внешняя организация",
+    requesterEmail: "docs@example.org", type: "authorship", purpose: "Проверка административной очереди документов.",
+  });
+  check("внешний запрос документа создаётся для очереди банка",
+    externalDocumentRequest.ok === true && externalDocumentRequest.request.requesterType === "external", externalDocumentRequest);
 
   /* страница админки: настоящие скрипты, сеть — через php-wasm */
   function inline(html) {
@@ -196,15 +225,47 @@ function check(name, cond, extra) {
   const tabs = Array.from(doc.querySelectorAll("[data-admin-tab], .admin-tabs__btn"));
   check("разделов не меньше восьми", tabs.length >= 8, tabs.map((t) => t.textContent.trim()).join(","));
   check("раздел «Медиашкола» есть", tabs.some((t) => /Медиашкола/.test(t.textContent)));
+  const documentsTab = doc.querySelector('[data-admin-tab="documents"]');
+  check("панель содержит отдельную вкладку банка документов", !!documentsTab);
+  if (documentsTab) {
+    documentsTab.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  const documentsPanel = doc.querySelector('[data-panel="documents"]');
+  const documentsQueue = documentsPanel && documentsPanel.querySelector("[data-doc-vault-requests]");
+  check("в очереди банка виден запрос внешней организации",
+    !!documentsQueue && /Тестовая внешняя организация/.test(documentsQueue.textContent) &&
+      /Проверка административной очереди документов/.test(documentsQueue.textContent),
+    documentsQueue && documentsQueue.textContent.slice(0, 300));
+  check("для внешнего запроса доступно действие взять в работу",
+    !!documentsQueue && !!documentsQueue.querySelector('[data-doc-request-start]'));
   const peopleList = doc.querySelector('[data-panel="people"] [data-people-list]');
   check("список людей заполнен", !!peopleList && peopleList.children.length >= 1, peopleList && peopleList.children.length);
   const overview = doc.querySelector('[data-panel="overview"]');
   const tiles = overview ? overview.querySelectorAll("[data-overview-cards] > *") : [];
   check("пульт с плитками", tiles.length >= 4, tiles.length);
   check("очереди решений на пульте", !!overview && /Требуют решения/.test(overview.textContent));
+  const editorialGovernance = overview && overview.querySelector("[data-owner-governance]");
+  check("пульт редакций виден владельцу в общем обзоре",
+    !!editorialGovernance && !editorialGovernance.hidden && !!editorialGovernance.querySelector('a[href="/editorial-admin"]'),
+    editorialGovernance && editorialGovernance.textContent.slice(0, 240));
   check("журнал действий отрисован", !!overview && !!overview.querySelector("[data-pulse-audit] .pulse-audit__row, [data-pulse-audit] .form__note"));
   check("изоляция сбоев: ни один раздел не показал ошибку", !doc.querySelector(".admin-broken"));
   check("очередь согласий видна (заявка ждёт)", !!doc.querySelector('[data-panel="people"]') && /Сирик|соглас/.test(doc.querySelector('[data-panel="people"]').textContent));
+  const personalHandover = doc.querySelector('[data-card-handover="card_ui_personal"]');
+  const personalRow = personalHandover && personalHandover.closest(".admin-review");
+  check("личную карту можно отдельно отметить как фактически вручённую",
+    !!personalHandover && !!personalRow && !!personalRow.querySelector('[data-card-handover-date="card_ui_personal"]') &&
+    !!personalRow.querySelector('[data-card-handover-place="card_ui_personal"]'));
+  check("личный акт не предлагается до фактического вручения",
+    !!personalRow && !personalRow.querySelector('[data-card-act]') && /Фактическое вручение: ещё не отмечено/.test(personalRow.textContent));
+  const postalDispatch = doc.querySelector('[data-card-dispatch="card_ui_postal"]');
+  const postalRow = postalDispatch && postalDispatch.closest(".admin-review");
+  check("почтовую карту можно отметить отдельной передачей почте",
+    !!postalDispatch && /Отметить передачу почте/.test(postalDispatch.textContent) &&
+    !!postalRow && /Отправка: ещё не отмечена редакцией/.test(postalRow.textContent));
+  check("почтовый акт тоже не предлагается до передачи оператору",
+    !!postalRow && !postalRow.querySelector('[data-card-act]'));
   const schoolPanel = doc.querySelector('[data-panel="school"]');
   check("раздел медиашколы отрисован", !!schoolPanel && schoolPanel.textContent.length > 100, schoolPanel && schoolPanel.textContent.slice(0, 100));
   check("на телефоне табы со скроллом (css)", (await Promise.resolve(fs.readFileSync(path.join(ROOT, "assets/css/site.css"), "utf8"))).includes("admin-tabs::-webkit-scrollbar"));

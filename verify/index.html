@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Проверка пресс-карты — Смена контента</title>
+  <title>Проверка документов — Смена контента</title>
   <script>try{if(localStorage.getItem("smena_theme")==="light")document.documentElement.setAttribute("data-theme","light");var a=localStorage.getItem("smena_accent");document.documentElement.setAttribute("data-accent",["orange","teal","blue","violet","green","pink"].indexOf(a)>=0?a:"orange");}catch(e){}</script>
-  <meta name="description" content="Проверка пресс-карты автора проекта «Смена контента»: номер и код с карты показывают, действует ли она и на кого выдана. Здесь же владелец печатает свою карту.">
+  <meta name="description" content="Онлайн-проверка пресс-карт и PDF-документов проекта «Смена контента» по номеру и коду.">
   <link rel="canonical" href="https://smenakontenta.ru/verify">
   <meta name="robots" content="index, follow">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Смена контента">
   <meta property="og:locale" content="ru_RU">
   <meta property="og:url" content="https://smenakontenta.ru/verify">
-  <meta property="og:title" content="Проверка пресс-карты — Смена контента">
-  <meta property="og:description" content="Номер и код с карты показывают, действует ли пресс-карта автора и на кого она выдана.">
+  <meta property="og:title" content="Проверка документов — Смена контента">
+  <meta property="og:description" content="Проверка пресс-карт и PDF-документов проекта по номеру и коду.">
   <meta property="og:image" content="https://smenakontenta.ru/assets/img/og-cover.jpg">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -22,8 +22,8 @@
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preload" href="/assets/fonts/unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/css/site.css?v=2026-11-12-1">
-  <link rel="stylesheet" href="/assets/css/light.css?v=2026-11-12-1">
+  <link rel="stylesheet" href="/assets/css/site.css?v=2026-11-12-6">
+  <link rel="stylesheet" href="/assets/css/light.css?v=2026-11-12-3">
 </head>
 <body data-page="verify">
   <div data-header></div>
@@ -32,38 +32,43 @@
     <section class="page-hero no-print">
       <div class="wrap page-hero__grid">
         <div>
-          <span class="kicker">Пресс-карта</span>
-          <h1>Проверка карты<br>и печать для владельца</h1>
+          <span class="kicker">Проверка</span>
+          <h1>Проверка документов</h1>
         </div>
         <div class="page-hero__aside">
-          <p class="lead">Введите номер и код с обратной стороны карты. Проверка отвечает,
-            действует ли карта и на кого она выдана. Без кода данные не показываются:
-            открытого списка участников у проекта нет.</p>
+          <p class="lead">Выберите вид документа и введите номер с кодом проверки. Для пресс-карты
+            код напечатан на обороте, для PDF проекта — внутри файла. Открытого списка участников у проекта нет.</p>
         </div>
       </div>
     </section>
 
     <section class="section wrap no-print">
-      <div class="panel verify-panel">
+      <div class="panel verify-panel" id="verify">
         <form class="verify-form" data-verify-form novalidate>
           <div class="form__row">
-            <label class="form__label" for="verify-number">Номер карты</label>
-            <input class="input" id="verify-number" name="number" type="text" inputmode="text"
-                   autocomplete="off" maxlength="40" placeholder="СК-2026-0001" required>
+            <label class="form__label" for="verify-kind">Вид документа</label>
+            <select class="input" id="verify-kind" data-verify-kind>
+              <option value="card">Пресс-карта</option>
+              <option value="document">PDF-документ проекта</option>
+            </select>
           </div>
           <div class="form__row">
-            <label class="form__label" for="verify-code">Код с обратной стороны</label>
+            <label class="form__label" for="verify-number">Номер карты или документа</label>
+            <input class="input" id="verify-number" name="number" type="text" inputmode="text"
+                   autocomplete="off" maxlength="80" placeholder="СК-2026-0001" required>
+          </div>
+          <div class="form__row">
+            <label class="form__label" for="verify-code">Код проверки</label>
             <input class="input" id="verify-code" name="code" type="text" inputmode="text"
-                   autocomplete="off" maxlength="20" placeholder="8 символов" required>
+                   autocomplete="off" maxlength="20" placeholder="Код с карты или PDF" required>
           </div>
           <div class="form__row form__row--actions">
-            <button class="btn btn--accent" type="submit" data-verify-submit>Проверить карту</button>
+            <button class="btn btn--accent" type="submit" data-verify-submit>Проверить</button>
             <p class="form__note" data-verify-status role="status" aria-live="polite"></p>
           </div>
         </form>
-        <p class="form__note">Владелец карты открывает эту страницу по кнопке «Печать карты»
-          в личном кабинете: номер и код подставляются сами. Печатайте на плотной бумаге,
-          размер карты — 85,6 × 54 мм, как у банковской.</p>
+        <p class="form__note">Проверка сверяет номер, секретный код и запись на сервере. Для PDF также проверяется
+          контрольная сумма файла. Это не удостоверяет внешние подписи и не оценивает юридическую силу документа.</p>
       </div>
     </section>
 
@@ -72,12 +77,12 @@
     <section class="section wrap no-print">
       <div class="sec-head">
         <div class="sec-head__left">
-          <span class="kicker">Что показывает проверка</span>
-          <h2>Статус карты, а не данные участника</h2>
-          <p class="sec-head__text">Проверка называет статус, имя на карте, регион и срок действия.
-            Почта, телефон, адрес доставки и история решений не раскрываются. Пресс-карта
-            подтверждает сотрудничество с проектом и не является удостоверением журналиста
-            зарегистрированного СМИ.</p>
+          <span class="kicker">Границы проверки</span>
+          <h2>Проверка записи, а не юридическая экспертиза</h2>
+          <p class="sec-head__text">Для карты показываются её статус, имя, регион и срок действия. Для PDF —
+            название, владелец, номер, состояние записи и отзыва. Почта, телефон, адрес и история
+            решений не раскрываются. Пресс-карта не является удостоверением журналиста зарегистрированного СМИ;
+            проверка PDF не устанавливает полномочия подписанта или юридическую силу.</p>
         </div>
       </div>
     </section>
@@ -85,11 +90,11 @@
 
   <div data-footer></div>
 
-  <script src="/assets/js/data.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/map-data.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/store.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/i18n.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/seasonal.js?v=2026-11-12-1"></script>
-  <script src="/assets/js/app.js?v=2026-11-12-1"></script>
-<script>/* smena-v-check */(function(){if(location.protocol==="file:")return;function go(f){try{if(sessionStorage.getItem("smena-v")===f)return;sessionStorage.setItem("smena-v",f);var u=new URL(location.href);u.searchParams.set("v",f);location.replace(u.href)}catch(e){}}function ck(){try{if(!window.SC||!window.SC.build)return false;if(typeof fetch!=="function")return true;fetch("/assets/js/data.js?v=2026-11-12-1"+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/build\s*:\s*"([^"]+)"/);if(m&&m[1]&&m[1]!==window.SC.build)go(m[1])}).catch(function(){});return true}catch(e){return true}}var n=0;(function w(){if(ck()||++n>20)return;setTimeout(w,150)})()})();</script></body>
+  <script src="/assets/js/data.js?v=2026-11-12-5"></script>
+  <script src="/assets/js/map-data.js?v=2026-11-12-3"></script>
+  <script src="/assets/js/store.js?v=2026-11-12-7"></script>
+  <script src="/assets/js/i18n.js?v=2026-11-12-3"></script>
+  <script src="/assets/js/seasonal.js?v=2026-11-12-3"></script>
+  <script src="/assets/js/app.js?v=2026-11-12-14"></script>
+<script>/* smena-v-check */(function(){if(location.protocol==="file:")return;function go(f){try{if(sessionStorage.getItem("smena-v")===f)return;sessionStorage.setItem("smena-v",f);var u=new URL(location.href);u.searchParams.set("v",f);location.replace(u.href)}catch(e){}}function ck(){try{if(!window.SC||!window.SC.build)return false;if(typeof fetch!=="function")return true;fetch("/assets/js/data.js?v=2026-11-12-5"+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/build\s*:\s*"([^"]+)"/);if(m&&m[1]&&m[1]!==window.SC.build)go(m[1])}).catch(function(){});return true}catch(e){return true}}var n=0;(function w(){if(ck()||++n>20)return;setTimeout(w,150)})()})();</script></body>
 </html>

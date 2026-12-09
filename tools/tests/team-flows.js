@@ -163,7 +163,7 @@ async function personDom() {
     Store.can = function (user, cap) {
       return cap === "manage" || cap === "people.view" || cap === "people.edit" ||
         cap === "people.note" || cap === "people.block" || cap === "cards.view" || cap === "cards.issue" ||
-        cap === "mail.use" || cap === "mail.manage";
+        cap === "docs.manage" || cap === "mail.use" || cap === "mail.manage";
     };
     Store.siteStatus = function () { return Promise.resolve(null); };
     Store.mailBoxes = function () {

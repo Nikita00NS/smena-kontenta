@@ -17,21 +17,29 @@
 """
 
 import os
+from datetime import datetime, timezone
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.enums import TA_LEFT, TA_CENTER
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (
     BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer, Table,
-    TableStyle, KeepTogether, HRFlowable, PageBreak,
+    TableStyle, HRFlowable,
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "docs")
 os.makedirs(OUT, exist_ok=True)
+
+# Документальная дата фиксирована: метаданные PDF не должны подменять её
+# временем сборки на сервере или рабочей станции.
+RELEASE_DATE = datetime(2026, 11, 12, tzinfo=timezone.utc)
+RELEASE_DATE_TEXT = "12 ноября 2026 г."
+os.environ["SOURCE_DATE_EPOCH"] = str(int(RELEASE_DATE.timestamp()))
 
 # ---------------------------------------------------------------------------
 # Данные проекта: заполняются один раз — попадают во все документы.
@@ -105,18 +113,20 @@ MUTED = colors.HexColor("#797464")
 LINE = colors.HexColor("#d8d3c5")
 
 S = {
-    "kicker": ParagraphStyle("kicker", fontName="DM", fontSize=7.5, leading=11,
-                             textColor=ACCENT, spaceAfter=6),
-    "h1": ParagraphStyle("h1", fontName="DB", fontSize=25, leading=28,
-                         textColor=INK, spaceAfter=8),
+    "kicker": ParagraphStyle("kicker", fontName="DM", fontSize=7.5, leading=10,
+                             textColor=ACCENT, alignment=TA_CENTER, spaceAfter=4),
+    "h1": ParagraphStyle("h1", fontName="DB", fontSize=20, leading=25,
+                         textColor=INK, alignment=TA_CENTER, spaceAfter=5),
+    "meta": ParagraphStyle("meta", fontName="D", fontSize=8.2, leading=11,
+                           textColor=MUTED, alignment=TA_CENTER, spaceAfter=8),
     "h2": ParagraphStyle("h2", fontName="DB", fontSize=12.5, leading=16,
-                         textColor=INK, spaceBefore=14, spaceAfter=5),
+                         textColor=INK, spaceBefore=14, spaceAfter=5, keepWithNext=1),
     "h3": ParagraphStyle("h3", fontName="DB", fontSize=10, leading=13,
-                         textColor=INK, spaceBefore=8, spaceAfter=3),
+                         textColor=INK, spaceBefore=8, spaceAfter=3, keepWithNext=1),
     "p": ParagraphStyle("p", fontName="D", fontSize=9.8, leading=14.6,
                         textColor=INK, spaceAfter=7, alignment=TA_LEFT),
-    "lead": ParagraphStyle("lead", fontName="D", fontSize=11, leading=16,
-                           textColor=colors.HexColor("#403d34"), spaceAfter=10),
+    "lead": ParagraphStyle("lead", fontName="D", fontSize=10.4, leading=15,
+                           textColor=colors.HexColor("#403d34"), alignment=TA_CENTER, spaceAfter=8),
     "small": ParagraphStyle("small", fontName="D", fontSize=8.2, leading=11.5,
                             textColor=MUTED, spaceAfter=4),
     "li": ParagraphStyle("li", fontName="D", fontSize=9.6, leading=14,
@@ -126,6 +136,29 @@ S = {
     "cell": ParagraphStyle("cell", fontName="D", fontSize=8.6, leading=12, textColor=INK),
     "cellb": ParagraphStyle("cellb", fontName="DB", fontSize=8.6, leading=12, textColor=INK),
 }
+
+
+class NumberedCanvas(pdfcanvas.Canvas):
+    """Нумерация «стр. N из M» с общим числом страниц."""
+
+    def __init__(self, *args, **kwargs):
+        pdfcanvas.Canvas.__init__(self, *args, **kwargs)
+        self._saved = []
+
+    def showPage(self):
+        self._saved.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        total = len(self._saved)
+        for state in self._saved:
+            self.__dict__.update(state)
+            self.setFont("D", 7)
+            self.setFillColor(MUTED)
+            self.drawRightString(A4[0] - 22 * mm, 11.5 * mm,
+                                 "стр. %d из %d" % (self._pageNumber, total))
+            pdfcanvas.Canvas.showPage(self)
+        pdfcanvas.Canvas.save(self)
 
 
 class Doc:
@@ -140,12 +173,20 @@ class Doc:
         self.items = []
 
     def _frame(self, canvas, doc):
-        """Чистый лист: единственный служебный элемент — номер страницы."""
-        w, _ = A4
+        """Сдержанные колонтитулы для распечатки и навигации по документу."""
+        w, h = A4
         canvas.saveState()
         canvas.setFillColor(MUTED)
-        canvas.setFont("DM", 7)
-        canvas.drawRightString(w - 22 * mm, 12.5 * mm, "стр. %d" % canvas.getPageNumber())
+        canvas.setFont("DM", 6.5)
+        canvas.drawString(22 * mm, h - 10 * mm, PROJECT["name"].upper())
+        canvas.setFont("D", 6.5)
+        canvas.drawRightString(w - 22 * mm, h - 10 * mm, self.title)
+        canvas.setStrokeColor(LINE)
+        canvas.setLineWidth(0.35)
+        canvas.line(22 * mm, h - 13 * mm, w - 22 * mm, h - 13 * mm)
+        canvas.line(22 * mm, 17 * mm, w - 22 * mm, 17 * mm)
+        canvas.setFont("D", 6.5)
+        canvas.drawString(22 * mm, 11.5 * mm, "Документ проекта · smenakontenta.ru/docs")
         canvas.restoreState()
 
     def add(self, *flowables):
@@ -209,24 +250,28 @@ class Doc:
             self.path, pagesize=A4,
             leftMargin=22 * mm, rightMargin=22 * mm,
             topMargin=18 * mm, bottomMargin=20 * mm,
-            title=self.title, author="", subject=self.title,
+            title=self.title, author=PROJECT["name"], subject=self.title,
         )
         frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="main")
         doc.addPageTemplates([PageTemplate(id="all", frames=[frame], onPage=self._frame)])
 
-        head = [Paragraph(self.title, S["h1"])]
+        head = [Paragraph(self.kicker, S["kicker"]), Paragraph(self.title, S["h1"])]
         if self.subtitle:
             head.append(Paragraph(self.subtitle, S["lead"]))
-        head.append(Spacer(1, 4))
-        doc.build(head + self.items)
+        head.extend([
+            Paragraph("Москва · %s" % RELEASE_DATE_TEXT, S["meta"]),
+            HRFlowable(width="100%", thickness=0.7, color=LINE, spaceBefore=3, spaceAfter=8),
+            Spacer(1, 2),
+        ])
+        doc.build(head + self.items, canvasmaker=NumberedCanvas)
         print("готово:", os.path.relpath(self.path, ROOT))
 
 
 # ---------------------------------------------------------------- пресс-кит ---
 
 def press_kit():
-    d = Doc("press-kit.pdf", "ПРЕСС-КИТ · ВЕРСИЯ 0.2 · 2026",
-            "Смена контента",
+    d = Doc("press-kit.pdf", "ПРЕСС-КИТ · ВЕРСИЯ 0.2 · 12.11.2026",
+            "Пресс-кит проекта «Смена контента»",
             "Молодёжное медиа, медиашкола и сообщество авторов из регионов России")
 
     d.h2("Коротко о проекте")
@@ -295,7 +340,7 @@ def press_kit():
         ["Сайт проекта", "Собран: главная, лента материалов, страницы регионов, медиашкола, о проекте, документы"],
         ["Карта регионов", "84 субъекта РФ, поиск и фильтры, страницы регионов с материалами"],
         ["Личный кабинет автора", "Регистрация, черновики, отправка материалов, статусы проверки, баллы"],
-        ["Пресс-карта автора", "Заявка из кабинета, выбор выдачи — лично в Москве или почтой; номер и бланк для печати"],
+        ["Пресс-карта автора", "Заявка из кабинета; печатную карту с номером и кодом готовит и выдаёт редакция. Статус проверяется онлайн."],
         ["Согласие на обработку данных", "Форма для подписи от руки, загрузка скана и проверка комиссией"],
         ["Редакционная панель", "Очередь материалов, заявки на карту, согласия, письма авторам, журнал действий"],
         ["Документы", "Пресс-кит, кодекс редакции, памятка автору, программа школы, форма согласия"],
@@ -304,20 +349,21 @@ def press_kit():
     ])
 
     d.h2("Как устроена пресс-карта автора")
-    d.p("Карта не выдаётся автоматически и не заменяет редакционное удостоверение СМИ. "
-        "Она подтверждает, что человек пишет для «Смены контента», и помогает на месте "
-        "съёмки объяснить, кто он и зачем пришёл.")
+    d.p("Заявку на карту рассматривает редакция. После одобрения редакция готовит и "
+        "передаёт карту лично либо отправляет почтой; дата одобрения и дата фактической "
+        "передачи или отправки фиксируются отдельно. Карта не заменяет редакционное "
+        "удостоверение СМИ и лишь подтверждает сотрудничество с проектом.")
     d.table([
         ["Шаг", "Что происходит"],
         ["Накопить материалы", "Пять материалов, опубликованных после проверки редакции"],
         ["Подать заявку", "В кабинете: фамилия и имя, телефон, способ получения; нужно принятое согласие на обработку данных"],
-        ["Получить решение", "Редакция проверяет материалы по номерам и присваивает номер карты"],
-        ["Получить карту", "Лично в Москве по договорённости или заказным письмом Почты России"],
-        ["Срок действия", "Двенадцать месяцев; редакция может продлить карту или отозвать её с указанием основания"],
-        ["Статус", "Виден автору в кабинете: заявка, действует, срок истёк, отозвана, возвращена"],
+        ["Получить решение", "Редакция проверяет заявку и одобряет её; дата одобрения не равна дате передачи карты"],
+        ["Получить карту", "После одобрения редакция готовит карту, передаёт её лично в Москве или отправляет почтой России; дату передачи фиксирует отдельно"],
+        ["Срок действия", "Двенадцать месяцев с даты одобрения; редакция может продлить карту или отозвать её с указанием основания"],
+        ["Статус", "Автор видит в кабинете: заявка на рассмотрении, карта действует, срок истёк, отозвана или заявка возвращена"],
     ], [42 * mm, 123 * mm])
-    d.p("Сотруднику редакции карта выдаётся по должности — без пяти публикаций: он уже "
-        "в команде проекта.", "small")
+    d.p("Сотрудник редакции может подать заявку по должности — без пяти публикаций; "
+        "решение принимает редакция, а фактическую передачу карты отмечают отдельно.", "small")
 
     d.h2("Направления работы")
     d.p("<b>Медиа.</b> Новости, репортажи, интервью, фотоистории, видео и подкасты о жизни "
@@ -399,7 +445,7 @@ def press_kit():
 # ------------------------------------------------------- кодекс редакции ----
 
 def redaction_rules():
-    d = Doc("polozhenie-o-redakcii.pdf", "ВНУТРЕННИЙ ДОКУМЕНТ · ВЕРСИЯ 0.2",
+    d = Doc("polozhenie-o-redakcii.pdf", "ВНУТРЕННИЙ ДОКУМЕНТ · РАБОЧАЯ РЕДАКЦИЯ 0.2 · 12.11.2026",
             "Кодекс редакции",
             "Как работает редакция «Смены контента»: роли, процесс публикации, "
             "этические правила и разбор ошибок")
@@ -617,7 +663,7 @@ def redaction_rules():
 # ---------------------------------------------------------- памятка автору ---
 
 def author_guide():
-    d = Doc("pamyatka-avtoru.pdf", "ДЛЯ АВТОРОВ · ВЕРСИЯ 0.1",
+    d = Doc("pamyatka-avtoru.pdf", "ПАМЯТКА АВТОРУ · ВЕРСИЯ 0.1 · 12.11.2026",
             "Памятка автору",
             "Как выбрать тему, написать текст и опубликовать его на сайте «Смены контента»")
 
@@ -692,7 +738,7 @@ def author_guide():
 # --------------------------------------------------- программа медиашколы ---
 
 def school_program():
-    d = Doc("programma-mediashkoly.pdf", "МЕДИАШКОЛА · ВЕРСИЯ 0.1",
+    d = Doc("programma-mediashkoly.pdf", "ПРОГРАММА МЕДИАШКОЛЫ · ВЕРСИЯ 0.1 · 12.11.2026",
             "Программа медиашколы",
             "Практический интенсив: шесть направлений, разбор материалов и публикация")
 

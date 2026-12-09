@@ -18,6 +18,7 @@
 """
 
 import os
+from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -36,6 +37,9 @@ DOCS = os.path.join(ROOT, "assets", "docs")
 SITE = "smenakontenta.ru"
 CONTENT_W = 186 * mm  # A4 минус поля по 12 мм
 GUTTER = 4 * mm
+RELEASE_DATE = datetime(2026, 11, 12, tzinfo=timezone.utc)
+RELEASE_DATE_TEXT = "12.11.2026"
+os.environ["SOURCE_DATE_EPOCH"] = str(int(RELEASE_DATE.timestamp()))
 
 FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -97,8 +101,10 @@ def P(text, style="p"):
 
 def page_number(canvas, doc):
     canvas.saveState()
-    canvas.setFont("D", 7)
+    canvas.setFont("D", 6.5)
     canvas.setFillColor(GREY)
+    canvas.drawString(12 * mm, 7 * mm,
+                      "Форма проекта «Смена контента» · ред. " + RELEASE_DATE_TEXT)
     canvas.drawRightString(A4[0] - 12 * mm, 7 * mm, "лист %d" % doc.page)
     canvas.restoreState()
 
@@ -249,9 +255,10 @@ def processing_body(under14):
         "аудио- и видеоматериалы; род занятий, указанный в профиле; сведения об участии в "
         "конкурсах, активностях и медиашколе проекта и их результатах, включая баллы; "
         "фамилия, имя, отчество и телефон законного представителя, если эти поля заполнены. "
-        "При оформлении пресс-карты дополнительно обрабатываются паспортные данные, адрес "
-        "регистрации и доставки и номер карты. Иные данные — только если автор укажет их "
-        "сам в материалах или обращениях."
+        "При оформлении пресс-карты дополнительно обрабатываются фамилия, имя и отчество "
+        "для печати, телефон, адрес доставки и номер карты. Паспортные данные и адрес "
+        "регистрации для заявки на карту не запрашиваются. Иные данные — только если автор "
+        "укажет их сам в материалах или обращениях."
     ))
     story.append(P(
         "Цели: регистрация, вход и работа личного кабинета; проверка и публикация материалов "

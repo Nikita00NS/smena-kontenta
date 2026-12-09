@@ -1,8 +1,6 @@
 User-agent: *
 Allow: /
 
-Disallow: /admin.html
-Disallow: /profile.html
-Disallow: /write.html
-
+# Закрытые страницы отдают meta robots=noindex. Не запрещаем их обход:
+# поисковику нужно увидеть noindex, иначе URL может остаться в индексе.
 Sitemap: https://smenakontenta.ru/sitemap.xml

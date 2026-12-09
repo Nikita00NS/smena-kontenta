@@ -24,6 +24,22 @@ function check(name, cond, extra) {
 
 (async () => {
   const errors = [];
+  const bankFixture = {
+    ok: true,
+    documents: [{ id: "doc_agreement", type: "annual_agreement", title: "Соглашение о тестовом участии",
+      status: "issued", filename: "soglashenie.pdf", docNumber: "СК-DOG-TEST", createdAt: "2026-11-01T00:00:00Z",
+      expiresAt: "2027-11-01T00:00:00Z", mime: "application/pdf", ext: "pdf", metadata: { formatLabel: "PDF" },
+      signers: [{ name: "Участник", method: "email_otp" }], integrityStatus: "file_unchanged", fileUrl: "/api/document-file?id=doc_agreement",
+      downloadUrl: "/api/document-file?id=doc_agreement&download=1", verificationAvailable: true },
+    { id: "card_record", type: "press_card", source: "card_record", title: "Пресс-карта · СК-2026-0042",
+      status: "issued", docNumber: "СК-2026-0042", createdAt: "2026-11-01T00:00:00Z", mime: "application/pdf", ext: "pdf",
+      metadata: { cardId: "card-42" }, signers: [], integrityStatus: "card_registry", fileUrl: "", downloadUrl: "", verificationAvailable: true }],
+    requests: [], membershipAgreement: { status: "not_signed", frozen: false },
+    agreementTerms: { configured: true, version: "test-v1", title: "Условия теста", terms: ["Срок — один год."], approvedAt: "2026-11-01T00:00:00Z" },
+    signatureSetup: { configured: true, signers: [] },
+  };
+  let agreementCodeCalls = 0;
+  let agreementSignCalls = 0;
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => {
     const msg = String(e.detail || e.message || e);
@@ -38,7 +54,20 @@ function check(name, cond, extra) {
     virtualConsole: vc,
     beforeParse(w) {
       w.localStorage.setItem("smena_lang", "ru"); /* проверки текста — на русском */
-      w.fetch = () => Promise.reject(new Error("сети нет"));
+      w.fetch = (url, options) => {
+        let request = {};
+        try { request = JSON.parse((options && options.body) || "{}"); } catch (e) {}
+        let response;
+        if (request.action === "document-bank") response = bankFixture;
+        else if (request.action === "annual-agreement-code") {
+          agreementCodeCalls++;
+          response = { ok: true, sent: true, email: "probe@example.ru" };
+        } else if (request.action === "annual-agreement-sign") {
+          agreementSignCalls++;
+          response = { ok: true, membershipAgreement: { status: "active" } };
+        } else return Promise.reject(new Error("сети нет"));
+        return Promise.resolve({ json: () => Promise.resolve(response) });
+      };
       w.scrollTo = () => {};
       w.matchMedia = () => ({
         matches: false, addListener() {}, removeListener() {},
@@ -68,8 +97,35 @@ function check(name, cond, extra) {
   const panels = Array.from(doc.querySelectorAll("[data-cab-panel]"));
   const ids = tabs.map((t) => t.getAttribute("data-cab-tab"));
 
-  check("шесть разделов кабинета", tabs.length === 6 && panels.length === 6, ids.join(","));
-  check("порядок разделов", ids.join(",") === "overview,posts,card,progress,team,settings", ids.join(","));
+  check("семь разделов кабинета", tabs.length === 7 && panels.length === 7, ids.join(","));
+  check("порядок разделов", ids.join(",") === "overview,posts,card,documents,progress,team,settings", ids.join(","));
+  check("банк документов доступен отдельной вкладкой", !!doc.querySelector('[data-cab-panel="documents"] [data-documents-cabinet]'));
+  doc.querySelector('[data-cab-tab="documents"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 60));
+  const documentsPanel = doc.querySelector('[data-cab-panel="documents"]');
+  const documentsBox = documentsPanel.querySelector("[data-documents-cabinet]");
+  check("банк участника показывает документ и его формат", /Соглашение о тестовом участии/.test(documentsBox.textContent) && /Формат: PDF/.test(documentsBox.textContent));
+  check("в карточке личного документа указан годовой срок", /Срок действия до: 1 ноября 2027/.test(documentsBox.textContent));
+  const cardDocument = Array.from(documentsBox.querySelectorAll(".doc-vault-card")).find((item) => /СК-2026-0042/.test(item.textContent));
+  check("печатная карта остаётся у редакции, пользователь видит запись и онлайн-проверку",
+    !!cardDocument && /печатный PDF хранится у редакции/i.test(cardDocument.textContent) &&
+      !cardDocument.querySelector('a[href*="document-file"]') && !!cardDocument.querySelector('a[href="/verify#verify"]'));
+  const agreementAck = documentsBox.querySelector("[data-agreement-ack]");
+  const agreementCodeButton = documentsBox.querySelector("[data-agreement-code]");
+  agreementCodeButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const agreementNote = documentsBox.querySelector("[data-agreement-status]");
+  check("код соглашения не запрашивается без подтверждения прочтения", agreementCodeCalls === 0 && /подтвердите/i.test(agreementNote.textContent));
+  agreementAck.checked = true;
+  agreementAck.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  agreementCodeButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  check("после подтверждения прочтения UI запрашивает код на почту", agreementCodeCalls === 1 && /Код отправлен/.test(agreementNote.textContent));
+  const agreementForm = documentsBox.querySelector("[data-agreement-form]");
+  documentsBox.querySelector("[data-agreement-code-input]").value = "123456";
+  agreementForm.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  check("код из письма отправляется серверу только после явного подтверждения", agreementSignCalls === 1);
   check("виден ровно один раздел", panels.filter((p) => !p.hidden).length === 1);
   check("выбранный раздел помечен для скринридера",
     tabs.filter((t) => t.getAttribute("aria-selected") === "true").length === 1);
