@@ -246,6 +246,7 @@ function dv_public_document($dir, $record, $includeOwner = false) {
     $expired = $expiresTs !== false && $expiresTs < time();
     return array(
         'id' => $docId,
+        'registryNumber' => 'REG-' . $docId,
         'ownerId' => isset($record['ownerId']) ? (string) $record['ownerId'] : '',
         'ownerName' => $owner && isset($owner['name']) ? (string) $owner['name'] : '',
         'type' => isset($record['type']) ? (string) $record['type'] : 'other',
@@ -350,6 +351,7 @@ function dv_private_document_rows($dir, $targetId = '') {
         $baseTitle = $kind === 'consent' ? 'Согласие участника' : ($kind === 'portfolio' ? 'Материал портфолио' : 'Приложение к заявлению в редакцию');
         $rows[] = array(
             'id' => 'scan_' . (string) $media['id'],
+            'registryNumber' => 'REG-scan_' . (string) $media['id'],
             'ownerId' => $ownerId,
             'ownerName' => $owner && isset($owner['name']) ? (string) $owner['name'] : '',
             'type' => $type,
@@ -418,7 +420,7 @@ function dv_document_list($dir, $targetId = '', $hideOwnerPressCardFiles = false
         if (!in_array($state, array('issued', 'expired', 'revoked'), true)) continue;
         $owner = dv_user($dir, $ownerId);
         $out[] = array(
-            'id' => $id, 'ownerId' => $ownerId, 'ownerName' => $owner && isset($owner['name']) ? (string) $owner['name'] : '',
+            'id' => $id, 'registryNumber' => 'REG-' . $id, 'ownerId' => $ownerId, 'ownerName' => $owner && isset($owner['name']) ? (string) $owner['name'] : '',
             'type' => 'press_card', 'title' => 'Пресс-карта · ' . (isset($card['number']) ? (string) $card['number'] : ''),
             'status' => $state, 'source' => 'card_record', 'filename' => '', 'mime' => 'application/pdf', 'ext' => 'pdf',
             'size' => 0, 'sha256' => '', 'docNumber' => isset($card['number']) ? (string) $card['number'] : '',

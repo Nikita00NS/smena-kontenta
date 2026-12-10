@@ -52,8 +52,10 @@ function check(name, cond, extra) {
     Store.documentRequestQueue = function () { return Promise.resolve({ ok: true,
       requests: [{ id: "req_1", userId: "u_1", type: "other", typeLabel: "Свой запрос", status: "in_review" },
         { id: "req_2", userId: "u_2", type: "other", typeLabel: "Чужой запрос", status: "in_review" }],
-      documents: [{ id: "doc_1", ownerId: "u_1", title: "Свой документ", docNumber: "СК-TEST-01", status: "pending_review" },
+      documents: [{ id: "doc_1", ownerId: "u_1", title: "Свой документ", registryNumber: "REG-doc_1", docNumber: "СК-TEST-01", status: "pending_review" },
         { id: "doc_2", ownerId: "u_2", title: "Чужой документ", status: "pending_review" }] }); };
+    window.__testReviews = [];
+    Store.documentReview = function (id, decision, note) { window.__testReviews.push({ id: id, decision: decision, note: note }); return Promise.resolve({ ok: true }); };
     Store.editorialQueue = function () { return Promise.resolve({ ok: true, items: [] }); };
     Store.aiStatus = function () { return Promise.resolve({ ok: true, ai: { ready: false, hasKey: false } }); };
     Store.schoolCalendar = function () { return Promise.resolve({ ok: true, events: [] }); };
@@ -284,8 +286,15 @@ function check(name, cond, extra) {
     /Свой документ/.test(personVault.textContent) && /Свой запрос/.test(personVault.textContent) &&
     !/Чужой документ|Чужой запрос/.test(personVault.textContent));
   check("номер и кнопки проверки документа в карточке", !!personVault &&
-    /СК-TEST-01/.test(personVault.textContent) && !!personVault.querySelector('[data-doc-id="doc_1"][data-doc-review="approved"]'));
+    /СК-TEST-01/.test(personVault.textContent) && /REG-doc_1/.test(personVault.textContent) && !!personVault.querySelector('[data-doc-id="doc_1"][data-doc-review="approved"]'));
   check("заявка создаётся на выбранного человека", !!personVault && personVault.querySelector('[data-doc-external-user]').value === "u_1");
+  const vaultSearch = personVault.querySelector('[data-doc-vault-search]');
+  vaultSearch.value = 'REG-doc_1'; vaultSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  check("поиск по внутреннему номеру находит документ", /Свой документ/.test(personVault.textContent));
+  personVault.querySelector('[data-doc-id="doc_1"][data-doc-review="approved"]').click();
+  await new Promise((r2) => setTimeout(r2, 10));
+  check("решение отправляется по выбранному документу", dom.window.__testReviews.length === 1 &&
+    dom.window.__testReviews[0].id === 'doc_1' && dom.window.__testReviews[0].decision === 'approved');
   const schSec = cardEl ? [].filter.call(cardEl.querySelectorAll(".pcard__section"),
     (el) => /Медиашкола/.test(el.querySelector(".kicker") ? el.querySelector(".kicker").textContent : ""))[0] : null;
   check("в карточке есть секция «Медиашкола»", !!schSec);

@@ -112,14 +112,14 @@ class SmenaPdf {
     }
 
     /* JPEG-сканы (подписи, печати). Данные вставляются как есть, DCTDecode. */
-    public function image($xMm, $yMm, $wMm, $jpegBytes) {
+    public function image($xMm, $yMm, $wMm, $jpegBytes, $removeWhite = false) {
         $size = pdf_jpeg_size($jpegBytes);
         if (!$size || !in_array($size[2], array(1, 3), true)) {
             throw new RuntimeException('Поддерживается только JPEG в оттенках серого или RGB.');
         }
         $tag = 'Im' . (count($this->images) + 1);
         $this->images[] = array('tag' => $tag, 'data' => $jpegBytes,
-            'w' => $size[0], 'h' => $size[1], 'components' => $size[2]);
+            'w' => $size[0], 'h' => $size[1], 'components' => $size[2], 'removeWhite' => (bool) $removeWhite);
         $hMm = $wMm * $size[1] / max(1, $size[0]);
         $this->op(sprintf("q\n%.3F 0 0 %.3F %.3F %.3F cm\n/%s Do\nQ",
             pdf_mm($wMm), pdf_mm($hMm), pdf_mm($xMm), pdf_mm($yMm), $tag));
@@ -305,9 +305,10 @@ class SmenaPdf {
             $xobjects = ' /XObject << ' . implode(' ', $parts) . ' >>';
             foreach ($this->images as $img) {
                 $colorSpace = $img['components'] === 1 ? '/DeviceGray' : '/DeviceRGB';
+                $mask = !empty($img['removeWhite']) ? ($img['components'] === 1 ? ' /Mask [245 255]' : ' /Mask [245 255 245 255 245 255]') : '';
                 $objects[$imageIds[$img['tag']]] = '<< /Type /XObject /Subtype /Image /Width ' .
                     $img['w'] . ' /Height ' . $img['h'] . ' /ColorSpace ' . $colorSpace . ' ' .
-                    "/BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($img['data']) .
+                    "/BitsPerComponent 8 /Filter /DCTDecode" . $mask . " /Length " . strlen($img['data']) .
                     " >>\nstream\n" . $img['data'] . "\nendstream";
             }
         }
@@ -517,7 +518,7 @@ function card_pdf_bytes($card, $verifyCode) {
         if ($size && $signatureWidth * $size[1] / $size[0] > 7.5) {
             $signatureWidth = 7.5 * $size[0] / $size[1];
         }
-        $pdf->image($signatureRow[0] + 1.0, $y + 8.0, $signatureWidth, $signatureRow[2]);
+        $pdf->image($signatureRow[0] + 1.0, $y + 8.0, $signatureWidth, $signatureRow[2], true);
         $pdf->line($signatureRow[0], $y + 7.4, $signatureRow[0] + 32.0, $y + 7.4, '999999', 0.2);
         $pdf->text($signatureRow[0], $y + 3.4, 4.8, $signatureRow[1], 'bold', '111111');
     }
@@ -643,7 +644,7 @@ function card_act_pdf_bytes($card, $docNo = '', $verifyCode = '') {
             if ($size && $imageWidth * $size[1] / $size[0] > 8.0) {
                 $imageWidth = 8.0 * $size[0] / $size[1];
             }
-            $pdf->image($left + 24.0, $lineY + 0.35, $imageWidth, $sign[2]);
+            $pdf->image($left + 24.0, $lineY + 0.35, $imageWidth, $sign[2], true);
         }
         $pdf->textBlock($left + 96.0, $y, 8.7, $sign[1], $width - 96.0, 4.0, 'bold', '111111', 2);
         $y -= 16.0;
@@ -667,7 +668,7 @@ function person_pdf_sign_line($pdf, $left, &$y, $role, $name, $scanFile, $w) {
         if ($size && $signatureWidth * $size[1] / $size[0] > 6.0) {
             $signatureWidth = 6.0 * $size[0] / $size[1];
         }
-        $pdf->image($left + 16.0, $y - 7.0, $signatureWidth, $scan);
+        $pdf->image($left + 16.0, $y - 7.0, $signatureWidth, $scan, true);
     }
     $pdf->text($left, $y, 8.5, $role, 'regular', '555555');
     $y -= 3.6;
