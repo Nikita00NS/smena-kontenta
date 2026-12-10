@@ -49,7 +49,11 @@ function check(name, cond, extra) {
     };
     Store.whoami = function () { return Promise.resolve({ ok: true, user: { access: "Директор" }, accounts: 3 }); };
     Store.editorialControlList = function () { return Promise.resolve({ ok: true, editorials: [] }); };
-    Store.documentRequestQueue = function () { return Promise.resolve({ ok: true, requests: [], documents: [] }); };
+    Store.documentRequestQueue = function () { return Promise.resolve({ ok: true,
+      requests: [{ id: "req_1", userId: "u_1", type: "other", typeLabel: "Свой запрос", status: "in_review" },
+        { id: "req_2", userId: "u_2", type: "other", typeLabel: "Чужой запрос", status: "in_review" }],
+      documents: [{ id: "doc_1", ownerId: "u_1", title: "Свой документ", docNumber: "СК-TEST-01", status: "pending_review" },
+        { id: "doc_2", ownerId: "u_2", title: "Чужой документ", status: "pending_review" }] }); };
     Store.editorialQueue = function () { return Promise.resolve({ ok: true, items: [] }); };
     Store.aiStatus = function () { return Promise.resolve({ ok: true, ai: { ready: false, hasKey: false } }); };
     Store.schoolCalendar = function () { return Promise.resolve({ ok: true, events: [] }); };
@@ -275,6 +279,13 @@ function check(name, cond, extra) {
   await new Promise((r2) => setTimeout(r2, 30));
   const cardEl = doc.querySelector("[data-panel=\"people\"] .pcard");
   check("карточка участника открылась", !!cardEl && /Марина Съёмкина/.test(cardEl.textContent));
+  const personVault = cardEl && cardEl.querySelector("[data-person-doc-vault]");
+  check("в карточке только документы и запросы выбранного человека", !!personVault &&
+    /Свой документ/.test(personVault.textContent) && /Свой запрос/.test(personVault.textContent) &&
+    !/Чужой документ|Чужой запрос/.test(personVault.textContent));
+  check("номер и кнопки проверки документа в карточке", !!personVault &&
+    /СК-TEST-01/.test(personVault.textContent) && !!personVault.querySelector('[data-doc-id="doc_1"][data-doc-review="approved"]'));
+  check("заявка создаётся на выбранного человека", !!personVault && personVault.querySelector('[data-doc-external-user]').value === "u_1");
   const schSec = cardEl ? [].filter.call(cardEl.querySelectorAll(".pcard__section"),
     (el) => /Медиашкола/.test(el.querySelector(".kicker") ? el.querySelector(".kicker").textContent : ""))[0] : null;
   check("в карточке есть секция «Медиашкола»", !!schSec);
