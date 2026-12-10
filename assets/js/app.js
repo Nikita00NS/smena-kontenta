@@ -2210,7 +2210,7 @@
           .join(" ").toLowerCase().indexOf(q) !== -1;
       }
       function documentMatches(doc, q) {
-        return !q || [doc.ownerName, doc.title, doc.type, doc.docNumber, doc.filename, doc.metadata && doc.metadata.formatLabel]
+        return !q || [doc.ownerName, doc.title, doc.type, doc.docNumber, doc.registryNumber, doc.filename, doc.metadata && doc.metadata.formatLabel]
           .join(" ").toLowerCase().indexOf(q) !== -1;
       }
       function docFormat(doc) {
@@ -2299,7 +2299,8 @@
           '<p class="doc-vault-format">Формат: <b>' + esc(docFormat(doc)) + '</b></p>' +
           '<p class="doc-vault-meta">Подписание: ' + esc(signerLine(doc)) + '</p>' +
           '<p class="doc-vault-meta">Целостность файла: ' + esc(doc.integrityStatus === "file_unchanged" ? "совпадает с контрольной суммой" : doc.integrityStatus === "integrity_error" ? "ошибка — файл не открывайте" : doc.integrityStatus || "не проверена") + '</p>' +
-          (doc.docNumber ? '<p class="doc-vault-meta">Номер документа: ' + esc(doc.docNumber) + '</p>' : '<p class="doc-vault-meta">Внутренний ID записи: ' + esc(doc.id) + ' (не номер официального документа)</p>') + reviewNote +
+          (doc.registryNumber ? '<p class="doc-vault-meta">Внутренний номер записи: ' + esc(doc.registryNumber) + '</p>' : "") +
+          (doc.docNumber ? '<p class="doc-vault-meta">Номер документа: ' + esc(doc.docNumber) + '</p>' : '<p class="doc-vault-meta">Вложение не является выданным документом проекта.</p>') + reviewNote +
           '<div class="doc-vault-actions">' + open + revoke + '</div>' + reviewActions +
           (doc.reviewNote ? '<p class="doc-vault-note">Комментарий: ' + esc(doc.reviewNote) + '</p>' : "") +
           (doc.revocationReason ? '<p class="doc-vault-note">Основание отзыва: ' + esc(doc.revocationReason) + '</p>' : "") +
@@ -3531,7 +3532,10 @@
            и категории скрываются, наверху кнопка «К списку». */
         host.setAttribute("data-person-open", "1");
         cardEl.innerHTML = '<p class="form__note" style="margin-top:16px">Открываем страницу участника…</p>';
-        Store.userCard(id).then(renderCard, function (err) {
+        Store.userCard(id).then(function (data) {
+        if (openedId === id) renderCard(data);
+      }, function (err) {
+        if (openedId !== id) return;
         cardEl.innerHTML = '<div class="people-empty"><button class="btn btn--ghost btn--sm" ' +
           'type="button" data-person-error-back>← К списку участников</button><p class="form__note is-error" style="margin-top:12px">' +
           esc((err && err.message) || "Карточка не открылась.") + "</p></div>";
@@ -10262,7 +10266,8 @@
           '<p class="doc-vault-format">Формат: <b>' + esc((doc.metadata && doc.metadata.formatLabel) ||
             (doc.source === "card_record" ? "Запись карты; печатный PDF у редакции" :
               (doc.mime === "application/pdf" && doc.ext === "pdf" ? "PDF" : doc.mime || "не установлен"))) + '</b></p>' +
-          (doc.docNumber ? '<p class="doc-vault-meta">Номер: ' + esc(doc.docNumber) + '</p>' : "") +
+          (doc.registryNumber ? '<p class="doc-vault-meta">Внутренний номер записи: ' + esc(doc.registryNumber) + '</p>' : "") +
+          (doc.docNumber ? '<p class="doc-vault-meta">Номер документа: ' + esc(doc.docNumber) + '</p>' : "") +
           '<p class="doc-vault-meta">Подписание: ' + esc(signers || doc.signatureTypeLabel || "не указано") + '</p>' +
           '<p class="doc-vault-meta">Целостность: ' + esc(doc.integrityStatus === "file_unchanged" ? "совпадает с контрольной суммой" :
             doc.integrityStatus === "integrity_error" ? "ошибка проверки" : doc.integrityStatus || "не проверена") + '</p>' +

@@ -1316,6 +1316,12 @@ const blankJpegProbe = Buffer.from(
   r = await call("consent-send", { token: tokenA, scan: realPng });
   check("этап 1: скан согласия принят и закрыт ссылкой", r.ok === true && /action=private-media/.test(r.consent.scan), r);
   const consentId = r.ok ? r.consent.id : "";
+  const scanBank1 = await call("document-bank", { token: tokenA });
+  const scan1 = (scanBank1.documents || []).find((doc) => doc.source === "private_upload" && doc.type === "consent");
+  const scanBank2 = await call("document-bank", { token: tokenA });
+  check("старое или новое вложение имеет стабильный внутренний номер, не выдаваемый за номер PDF",
+    !!scan1 && scan1.registryNumber === "REG-" + scan1.id && !scan1.docNumber &&
+    (scanBank2.documents || []).some((doc) => doc.id === scan1.id && doc.registryNumber === scan1.registryNumber), scan1);
   r = await call("consent-status", { token: tokenA });
   check("этап 1: владелец видит свой скан", r.ok === true && !!r.consent.scan, r);
   r = await call("user-card", { token: token3, id: authorId });
@@ -2288,7 +2294,7 @@ const blankJpegProbe = Buffer.from(
   check("загруженный PDF сохраняется в закрытом банке как pending_review без кода проверки",
     r.ok === true && pendingVaultDoc && pendingVaultDoc.status === "pending_review" &&
       pendingVaultDoc.reviewStatus === "pending" && pendingVaultDoc.verificationAvailable === false &&
-      pendingVaultDoc.integrityStatus === "file_unchanged", r);
+      pendingVaultDoc.integrityStatus === "file_unchanged" && pendingVaultDoc.registryNumber === "REG-" + pendingVaultDoc.id, r);
   r = await call("document-upload", { token: vaultManagerToken, confirm: vaultManagerConfirm,
     userId: vaultMemberId, type: "authorship", title: "Подмена фото под PDF", requestId: vaultRequestId,
     data: "data:application/pdf;base64," + Buffer.from("%PDF-1.4\\nnot a complete PDF").toString("base64") });
