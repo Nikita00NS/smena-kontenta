@@ -1887,9 +1887,18 @@ const blankJpegProbe = Buffer.from(
   await verifyAll();
   let confirmAppealReviewer = "";
   if (appealReviewerToken) {
+    let actionCodes = await readData("action-codes.json") || {};
+    actionCodes[appealReviewerId] = { at: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 900, sent: false, hash: "failed" };
+    await writeData("action-codes.json", actionCodes);
+    r = await call("action-code", { token: appealReviewerToken });
+    check("после неудачной отправки повторный запрос не сообщает об успехе", r.ok === false && r.code === 409 && /не подтверждена/.test(r.error || ""), r);
+    delete actionCodes[appealReviewerId];
+    await writeData("action-codes.json", actionCodes);
     r = await call("action-code", { token: appealReviewerToken });
     const actionCodeResponse = r;
     check("этап 5: чувствительное действие запрашивает код через маршрут почты", r.ok === true && r.sent === true, r);
+    const repeatedActionRequest = await call("action-code", { token: appealReviewerToken });
+    check("повтор запроса в течение минуты не выдаётся за новое письмо", repeatedActionRequest.ok === true && repeatedActionRequest.sent === false && repeatedActionRequest.cooldown > 0, repeatedActionRequest);
     check("этап 5: сервер не возвращает одноразовый код в API-ответе",
       !Object.prototype.hasOwnProperty.call(actionCodeResponse, "code") &&
         !Object.prototype.hasOwnProperty.call(actionCodeResponse, "verificationCode"), actionCodeResponse);
