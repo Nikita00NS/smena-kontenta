@@ -1887,7 +1887,9 @@
         if (note) note.textContent = "Отправляем код…";
         Store.actionCode().then(function (res) {
           btn.disabled = false;
-          if (note) note.textContent = "Код отправлен на " + (res.email || "вашу почту") + ". Введите шесть цифр.";
+          if (note) note.textContent = res.sent
+            ? "Почтовый сервер принял письмо на " + (res.email || "вашу почту") + ". Проверьте также папку «Спам». Код действует 15 минут."
+            : "Новое письмо пока не отправлено: предыдущий запрос принят почтовым сервером. Проверьте «Спам» или повторите через " + (res.cooldown || 60) + " сек.";
         }, function (err) {
           btn.disabled = false;
           if (note) note.textContent = (err && err.message) || "Код не отправился.";

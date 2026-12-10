@@ -5509,7 +5509,9 @@ function action_code_send($dir, $me) {
 
     /* один код в минуту: иначе письма превращаются в спам самому себе */
     if (isset($all[$id]['at']) && $now - (int) $all[$id]['at'] < 60) {
-        return array('ok' => true, 'cooldown' => 60 - ($now - (int) $all[$id]['at']));
+        $wait = 60 - ($now - (int) $all[$id]['at']);
+        if (!empty($all[$id]['sent'])) return array('ok' => true, 'sent' => false, 'cooldown' => $wait);
+        return array('ok' => false, 'error' => 'Предыдущая отправка не подтверждена. Подождите ' . $wait . ' сек. и запросите код снова.');
     }
 
     $code = (string) random_int(100000, 999999);
@@ -5518,15 +5520,20 @@ function action_code_send($dir, $me) {
         'exp' => $now + 15 * 60,
         'tries' => 0,
         'at' => $now,
+        'sent' => false,
     );
-    write_json($file, $all);
+    if (!write_json($file, $all)) return array('ok' => false, 'error' => 'Не удалось сохранить код. Попробуйте позже.');
 
-    $sent = mail_notify($dir, 'login_code', (string) $me['email'], array(
+    $sent = mail_notify($dir, 'action_code', (string) $me['email'], array(
         'name' => (string) $me['name'],
         'code' => $code,
         'minutes' => '15',
     ), array('dedupe' => '', 'by' => (string) $me['email']));
 
+    if ($sent) {
+        $all[$id]['sent'] = true;
+        if (!write_json($file, $all)) return array('ok' => false, 'error' => 'Письмо принято почтовым сервером, но статус отправки сохранить не удалось. Попробуйте позже.');
+    }
     return array('ok' => (bool) $sent, 'sent' => (bool) $sent, 'cooldown' => 60);
 }
 
@@ -5617,7 +5624,7 @@ if ($act === 'action-code') {
             : 'Письмо с кодом не ушло. Проверьте почту в админке, раздел «Почта».', 409);
     }
     audit_log($DATA_DIR, (string) $me['email'], 'код подтверждения', 'запрошен');
-    respond(array('ok' => true, 'sent' => true, 'cooldown' => isset($res['cooldown']) ? $res['cooldown'] : 60,
+    respond(array('ok' => true, 'sent' => !empty($res['sent']), 'cooldown' => isset($res['cooldown']) ? $res['cooldown'] : 60,
         'email' => (string) $me['email']));
 }
 
