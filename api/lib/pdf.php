@@ -512,7 +512,12 @@ function card_pdf_bytes($card, $verifyCode) {
     );
     foreach ($signatureRows as $signatureRow) {
         $pdf->text($signatureRow[0], $y + 17.0, 4.1, 'Подписал(а) от проекта', 'regular', '555555');
-        $pdf->image($signatureRow[0] + 1.0, $y + 8.0, 15.0, $signatureRow[2]);
+        $size = pdf_jpeg_size($signatureRow[2]);
+        $signatureWidth = 15.0;
+        if ($size && $signatureWidth * $size[1] / $size[0] > 7.5) {
+            $signatureWidth = 7.5 * $size[0] / $size[1];
+        }
+        $pdf->image($signatureRow[0] + 1.0, $y + 8.0, $signatureWidth, $signatureRow[2]);
         $pdf->line($signatureRow[0], $y + 7.4, $signatureRow[0] + 32.0, $y + 7.4, '999999', 0.2);
         $pdf->text($signatureRow[0], $y + 3.4, 4.8, $signatureRow[1], 'bold', '111111');
     }
@@ -656,7 +661,14 @@ function card_act_pdf_bytes($card, $docNo = '', $verifyCode = '') {
 
 function person_pdf_sign_line($pdf, $left, &$y, $role, $name, $scanFile, $w) {
     $scan = $scanFile ? card_private_signature_bytes($scanFile) : null;
-    if ($scan) $pdf->image($left + 16.0, $y - 7.0, 30.0, $scan);
+    if ($scan) {
+        $size = pdf_jpeg_size($scan);
+        $signatureWidth = 30.0;
+        if ($size && $signatureWidth * $size[1] / $size[0] > 6.0) {
+            $signatureWidth = 6.0 * $size[0] / $size[1];
+        }
+        $pdf->image($left + 16.0, $y - 7.0, $signatureWidth, $scan);
+    }
     $pdf->text($left, $y, 8.5, $role, 'regular', '555555');
     $y -= 3.6;
     $pdf->text($left, $y, 9.0, 'подпись', 'regular', '999999');

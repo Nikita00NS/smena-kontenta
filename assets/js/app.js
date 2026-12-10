@@ -2144,7 +2144,7 @@
 
     /* --- заявки на пресс-карту ---------------------------------------------- */
     /* --- портфолио авторов: работы вне сайта -------------------------------- */
-    function mountDocumentsAdmin(host) {
+    function mountDocumentsAdmin(host, person) {
       var old = $('[data-doc-vault-admin]', host);
       if (old) old.remove();
       var canManageDocs = Store.can(user, "docs.manage");
@@ -2155,7 +2155,7 @@
       section.setAttribute("data-doc-vault-admin", "");
       section.innerHTML =
         '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Закрытый архив</span>' +
-        "<h2>Банк документов</h2>" +
+        (person ? "<h2>Документы участника</h2>" : "<h2>Банк документов</h2>") +
         '<p class="sec-head__text">Документы участника, PDF, загруженные по запросу, приложения и история выдачи. ' +
         "Открытие PDF позволяет прочитать и распечатать его в браузере; скачать можно отдельной кнопкой.</p></div>" +
         '<button class="btn btn--ghost btn--sm" type="button" data-doc-vault-refresh>Обновить</button></div>' +
@@ -2299,7 +2299,7 @@
           '<p class="doc-vault-format">Формат: <b>' + esc(docFormat(doc)) + '</b></p>' +
           '<p class="doc-vault-meta">Подписание: ' + esc(signerLine(doc)) + '</p>' +
           '<p class="doc-vault-meta">Целостность файла: ' + esc(doc.integrityStatus === "file_unchanged" ? "совпадает с контрольной суммой" : doc.integrityStatus === "integrity_error" ? "ошибка — файл не открывайте" : doc.integrityStatus || "не проверена") + '</p>' +
-          (doc.docNumber ? '<p class="doc-vault-meta">Номер: ' + esc(doc.docNumber) + '</p>' : "") + reviewNote +
+          (doc.docNumber ? '<p class="doc-vault-meta">Номер документа: ' + esc(doc.docNumber) + '</p>' : '<p class="doc-vault-meta">Внутренний ID записи: ' + esc(doc.id) + ' (не номер официального документа)</p>') + reviewNote +
           '<div class="doc-vault-actions">' + open + revoke + '</div>' + reviewActions +
           (doc.reviewNote ? '<p class="doc-vault-note">Комментарий: ' + esc(doc.reviewNote) + '</p>' : "") +
           (doc.revocationReason ? '<p class="doc-vault-note">Основание отзыва: ' + esc(doc.revocationReason) + '</p>' : "") +
@@ -2446,10 +2446,14 @@
         result.then(function (res) {
           requests = res.requests || [];
           documents = res.documents || [];
+          if (person) {
+            requests = requests.filter(function (item) { return String(item.userId) === String(person.id); });
+            documents = documents.filter(function (item) { return String(item.ownerId) === String(person.id); });
+          }
           statusEl.textContent = "Обновлено. PDF-файлы и фотографии различаются по содержимому; редакционный просмотр внешнего PDF не удостоверяет подпись.";
           render();
           var pending = requests.filter(function (req) { return req.status === "pending" || req.status === "in_review"; }).length;
-          setAdminBadges({ documents: pending });
+          if (!person) setAdminBadges({ documents: pending });
         }, function (err) {
           statusEl.textContent = (err && err.message) || "Не удалось загрузить банк документов.";
           requestListEl.innerHTML = ""; docListEl.innerHTML = "";
@@ -2462,7 +2466,9 @@
       var extForm = $('[data-doc-external-form]', section);
       if (extForm) {
         var userSelect = $('[data-doc-external-user]', extForm);
-        if (Store.usersList) Store.usersList().then(function (res) {
+        if (person) {
+          userSelect.innerHTML = '<option value="' + esc(person.id) + '">' + esc(person.name || "Участник") + '</option>';
+        } else if (Store.usersList) Store.usersList().then(function (res) {
           var users = res && res.users || [];
           userSelect.innerHTML = '<option value="">— выберите участника —</option>' + users.map(function (item) {
             return '<option value="' + esc(item.id) + '">' + esc(item.name || "Участник") + ' · ' + esc(item.email || "") + '</option>';
@@ -2479,7 +2485,7 @@
             purpose: $('[data-doc-external-purpose]', extForm).value.trim(),
           };
           function send() {
-            Store.documentRequestExternal(payload).then(function () { extForm.reset(); if (extStatus) extStatus.textContent = "Запрос добавлен в очередь."; load(); }, function (err) {
+            Store.documentRequestExternal(payload).then(function () { extForm.reset(); if (person) userSelect.value = String(person.id); if (extStatus) extStatus.textContent = "Запрос добавлен в очередь."; load(); }, function (err) {
               if (!actionError(err, extStatus, send)) return;
             });
           }
@@ -3692,6 +3698,7 @@
             '<button class="btn btn--ghost btn--sm" type="button" data-person-thanks>Благодарность…</button>' +
             "</div>" : '<p class="form__note">Выпуск PDF доступен сотрудникам с правом docs.manage.</p>') +
           '<p class="form__note" data-person-doc-note></p></div>' +
+          ((Store.can(user, "docs.view") || Store.can(user, "docs.manage")) ? '<div data-person-doc-vault></div>' : '') +
 
           '<div class="pcard__section"><span class="kicker">Материалы</span>' +
           ((d.posts || []).length
@@ -3772,6 +3779,9 @@
           '<button class="btn btn--sm" type="button" data-points-apply>Применить</button></div>' +
           '<p class="form__note" data-points-note></p></div>' +
           "</div></div>";
+
+        var personDocVault = $("[data-person-doc-vault]", cardEl);
+        if (personDocVault) mountDocumentsAdmin(personDocVault, u);
 
         if (needScroll) {
           needScroll = false;
@@ -3916,6 +3926,8 @@
           Store.personCertPdf(u.id).then(function (file) {
             certBtn.disabled = false;
             saveDocFile(file, note);
+            var refresh = $("[data-person-doc-vault] [data-doc-vault-refresh]", cardEl);
+            if (refresh) refresh.click();
           }, function (err) {
             certBtn.disabled = false;
             if (note) note.textContent = (err && err.message) || "Справка не собралась.";
@@ -3932,6 +3944,8 @@
           Store.personThanksPdf(u.id, text.trim()).then(function (file) {
             thanksBtn.disabled = false;
             saveDocFile(file, note);
+            var refresh = $("[data-person-doc-vault] [data-doc-vault-refresh]", cardEl);
+            if (refresh) refresh.click();
           }, function (err) {
             thanksBtn.disabled = false;
             if (note) note.textContent = (err && err.message) || "Благодарность не собралась.";
