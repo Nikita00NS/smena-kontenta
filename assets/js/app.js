@@ -3565,20 +3565,6 @@
               : "<span></span>") + "</div>");
         });
 
-        (d.consents || []).forEach(function (c) {
-          var docKind = c.kind === "distribution" ? "distribution" : "processing";
-          var docTitle = docKind === "distribution"
-            ? "Согласие на распространение ПД"
-            : "Согласие на обработку ПД";
-          rows.push('<div class="pcard__line"><span>' + docTitle + "</span><small>" +
-            esc(ED[c.status] || "ждёт решения") + "</small>" +
-            (c.status !== "approved"
-              ? '<span class="pcard__actions"><button class="btn btn--sm" type="button" ' +
-                'data-consent-ok="' + docKind + '">Принять</button>' +
-                '<button class="btn btn--ghost btn--sm" type="button" ' +
-                'data-consent-no="' + docKind + '">Отклонить</button></span>'
-              : "<span></span>") + "</div>");
-        });
 
         (d.cards || []).forEach(function (c) {
           var label = c.status === "issued" ? "действует " + (c.number || "")
@@ -3610,6 +3596,41 @@
 
         return rows.length ? '<div class="pcard__list">' + rows.join("") + "</div>"
           : '<p class="form__note">Заявлений нет.</p>';
+      }
+
+      /* Каждый вид согласия рассматривается отдельно и только с видимым сканом. */
+      function personConsentsHtml(d) {
+        var allConsents = d.consents || [];
+        var canReview = Store.can(user, "consents.review");
+        var labels = { pending: "На проверке", approved: "Одобрено", rejected: "Отклонено" };
+        var sections = [
+          ["processing", "Согласие на обработку персональных данных"],
+          ["distribution", "Согласие на распространение персональных данных"]
+        ];
+        return sections.map(function (entry) {
+          var record = allConsents.filter(function (c) {
+            return (c.kind === "distribution" ? "distribution" : "processing") === entry[0];
+          })[0];
+          if (!record) return '<article class="admin-review" data-person-consent="' + entry[0] + '"><b>' +
+            entry[1] + '</b><p class="form__note">Согласие ещё не отправлено участником.</p></article>';
+          var scan = record.scan || "";
+          var controls = "";
+          if (record.status === "pending" && canReview && scan && record.id) {
+            controls = '<div class="admin-review__actions">' +
+              '<button class="btn btn--sm btn--accent" type="button" data-person-consent-decision="approved" data-consent-id="' + esc(record.id) + '" data-consent-scan="' + esc(scan) + '">Одобрить это согласие</button>' +
+              '<button class="btn btn--sm btn--ghost" type="button" data-person-consent-decision="rejected" data-consent-id="' + esc(record.id) + '" data-consent-scan="' + esc(scan) + '">Вернуть с замечанием</button></div>';
+          }
+          return '<article class="admin-review" data-person-consent="' + entry[0] + '">' +
+            '<div class="admin-review__top"><b>' + entry[1] + '</b><span class="status ' +
+            (record.status === "approved" ? "status--pub" : record.status === "rejected" ? "status--rejected" : "status--pending") + '">' + esc(labels[record.status] || record.status || "Неизвестно") + '</span></div>' +
+            '<p class="form__note">Отправлено: ' + esc(fmtDate(record.createdAt)) + '</p>' +
+            (scan ? '<a class="consent-thumb" href="' + esc(scan) + '" target="_blank" rel="noopener" aria-label="Открыть скан: ' + entry[1] + '">' +
+              '<img src="' + esc(scan) + '" alt="Скан: ' + entry[1] + '"></a>' +
+              '<p><a href="' + esc(scan) + '" target="_blank" rel="noopener">Открыть скан полностью</a></p>' :
+              '<p class="form__note">Скан не загружен или недоступен вашей роли. Для проверки нужен доступ к файлу.</p>') +
+            (record.note ? '<p class="form__note">Замечание: ' + esc(record.note) + '</p>' : "") +
+            (record.status === "pending" && !canReview ? '<p class="form__note">Для решения требуется право consents.review.</p>' : "") + controls + '</article>';
+        }).join("");
       }
 
       /* Медиашкола в карточке участника: заявка, набор и прогресс по заданиям. */
@@ -3690,6 +3711,10 @@
             "</div>" : "") +
           '<p class="form__note" data-card-note></p></div></div>' +
 
+          '<div class="pcard__section" data-person-consents><span class="kicker">Согласия участника</span>' +
+          '<p class="form__note">Откройте и проверьте каждый скан отдельно. Одобрение обработки не заменяет согласие на распространение.</p>' +
+          '<div data-person-consent-confirm style="display:none"></div><p class="form__note" data-person-consent-status role="status"></p>' +
+          personConsentsHtml(d) + '</div>' +
           '<div class="pcard__section"><span class="kicker">Заявления</span>' + appsList(d) + "</div>" +
           (d.school ? '<div class="pcard__section"><span class="kicker">Медиашкола</span>' +
             schoolPersonHtml(d.school) + "</div>" : "") +
@@ -4078,19 +4103,33 @@
             decision(function () { return Store.editorialReview(id, "rejected", note.trim()); }, after);
           });
         });
-        $$("[data-consent-ok]", cardEl).forEach(function (b) {
-          b.addEventListener("click", function () {
-            var kind = b.getAttribute("data-consent-ok") || "processing";
-            decision(function () { return Store.consentDecide(u.id, "approved", "", kind); }, after);
-          });
-        });
-        $$("[data-consent-no]", cardEl).forEach(function (b) {
-          b.addEventListener("click", function () {
-            var kind = b.getAttribute("data-consent-no") || "processing";
-            var note = window.prompt("Почему не принято:", "");
-            if (note === null) return;
-            if (note.trim().length < 5) { window.alert("Напишите основание — не короче пяти символов."); return; }
-            decision(function () { return Store.consentDecide(u.id, "rejected", note.trim(), kind); }, after);
+        $$("[data-person-consent-decision]", cardEl).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var choice = btn.getAttribute("data-person-consent-decision");
+            var id = btn.getAttribute("data-consent-id");
+            var scan = btn.getAttribute("data-consent-scan");
+            var status = $("[data-person-consent-status]", cardEl);
+            var slot = $("[data-person-consent-confirm]", cardEl);
+            var note = "";
+            if (choice === "rejected") {
+              note = window.prompt("Почему согласие возвращается участнику?", "");
+              if (note === null) return;
+              note = note.trim();
+              if (note.length < 5) { status.textContent = "Укажите причину — минимум пять символов."; return; }
+            }
+            function send() {
+              btn.disabled = true;
+              status.textContent = "Сохраняем решение…";
+              Store.consentReview(id, choice, note, scan).then(function () {
+                status.textContent = "Решение сохранено.";
+                if (openedId === u.id) openCard(u.id);
+              }, function (err) {
+                btn.disabled = false;
+                if (err && err.needConfirm && slot) { askConfirm(slot, status, send); return; }
+                status.textContent = (err && err.message) || "Не удалось сохранить решение.";
+              });
+            }
+            send();
           });
         });
         $$("[data-pf-item-ok]", cardEl).forEach(function (b) {

@@ -2320,12 +2320,13 @@ window.Store = (function () {
     return withToken("consent-queue", { confirm: getConfirm(), kind: kind || "" });
   }
 
-  function consentReview(id, decision, note) {
+  function consentReview(id, decision, note, expectedScan) {
     return withToken("consent-review", {
       confirm: getConfirm(),
       id: id,
       decision: decision,
       note: note,
+      expectedScan: expectedScan || "",
     });
   }
 

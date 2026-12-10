@@ -2861,6 +2861,10 @@ if ($act === 'consent-review') {
     $found = false;
     foreach ($list as $i => $c) {
         if ($c['id'] !== $id) continue;
+        $expectedScan = isset($in['expectedScan']) ? (string) $in['expectedScan'] : '';
+        if ($expectedScan !== '' && !hash_equals((string) (isset($c['scan']) ? $c['scan'] : ''), $expectedScan)) {
+            fail('Участник заменил скан. Обновите карточку и проверьте новую версию.', 409);
+        }
         if ($c['status'] === $decision) respond(array('ok' => true, 'replayed' => true));
         $list[$i]['history'][] = array('at' => date('c'), 'by' => $me['email'], 'decision' => $decision, 'note' => $note);
         $list[$i]['decidedBy'] = $me['email'];

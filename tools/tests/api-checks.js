@@ -1316,6 +1316,7 @@ const blankJpegProbe = Buffer.from(
   r = await call("consent-send", { token: tokenA, scan: realPng });
   check("этап 1: скан согласия принят и закрыт ссылкой", r.ok === true && /action=private-media/.test(r.consent.scan), r);
   const consentId = r.ok ? r.consent.id : "";
+  const oldConsentScan = r.ok ? r.consent.scan : "";
   const scanBank1 = await call("document-bank", { token: tokenA });
   const scan1 = (scanBank1.documents || []).find((doc) => doc.source === "private_upload" && doc.type === "consent");
   const scanBank2 = await call("document-bank", { token: tokenA });
@@ -1332,7 +1333,12 @@ const blankJpegProbe = Buffer.from(
   check("этап 1: очередь согласий открыта ответственной роли", r.ok === true && r.consents.some((c) => c.id === consentId && !!c.scan), r);
   r = await call("consent-review", { token: token3, id: consentId, decision: "approved" });
   check("этап 1: решение по согласию требует код", r.ok === false && r.code === 428, r);
-  r = await call("consent-review", { token: token3, confirm: confirmD, id: consentId, decision: "approved" });
+  r = await call("consent-send", { token: tokenA, scan: realPng });
+  const newConsentScan = r.ok && r.consent ? r.consent.scan : "";
+  check("повторная отправка меняет скан, сохраняя заявку", !!newConsentScan && newConsentScan !== oldConsentScan && r.consent.id === consentId, r);
+  r = await call("consent-review", { token: token3, confirm: confirmD, id: consentId, decision: "approved", expectedScan: oldConsentScan });
+  check("нельзя одобрить скан, заменённый после просмотра", r.ok === false && r.code === 409, r);
+  r = await call("consent-review", { token: token3, confirm: confirmD, id: consentId, decision: "approved", expectedScan: newConsentScan });
   check("этап 1: согласие принято по коду", r.ok === true, r);
   r = await call("consent-review", { token: token3, confirm: confirmD, id: consentId, decision: "approved" });
   check("этап 1: повторное решение по согласию идемпотентно", r.ok === true && r.replayed === true, r);
