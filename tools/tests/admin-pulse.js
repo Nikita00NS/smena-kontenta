@@ -86,6 +86,11 @@ function check(name, cond, extra) {
       ]);
     };
     Store.portfolioQueue = function () { return Promise.resolve({ ok: true, items: [{ status: "pending" }] }); };
+    window.__consentReviews = [];
+    Store.consentReview = function (id, decision, note, expectedScan) {
+      window.__consentReviews.push({ id: id, decision: decision, note: note, scan: expectedScan });
+      return Promise.resolve({ ok: true });
+    };
     Store.consentQueue = function () { return Promise.resolve({ ok: true, consents: [{ status: "pending" }, { status: "approved" }] }); };
     Store.adminLog = function () {
       return Promise.resolve({ entries: [{ at: "2026-11-12T10:00:00Z", who: "Директор", action: "cards.issue", details: "СК-2026-001" }] });
@@ -128,7 +133,10 @@ function check(name, cond, extra) {
         ok: true,
         user: { id: id, name: "Марина Съёмкина", email: "marina@example.ru", access: "Директор",
           region: "moskva", createdAt: "2026-10-01T00:00:00Z", emailVerified: true, status: "active" },
-        cards: [], editorialsFounded: [], editorialApps: [], consents: [], portfolio: [], recovery: [],
+        cards: [], editorialsFounded: [], editorialApps: [], consents: [
+          { id: "c_proc", kind: "processing", status: "pending", scan: "/api/index.php?action=private-media&id=123", createdAt: "2026-11-10" },
+          { id: "c_dist", kind: "distribution", status: "pending", scan: "", createdAt: "2026-11-10" }
+        ], portfolio: [], recovery: [],
         posts: [], messages: [], notes: [], timeline: [], points: 41, published: 0,
         cardNumberNext: "СК-2026-002", cardMinPosts: 5,
         school: { status: "accepted", direction: "Фотография", createdAt: "2026-10-02T00:00:00Z",
@@ -305,6 +313,19 @@ function check(name, cond, extra) {
     !!schSec && /курс пройден/.test(schSec.textContent) && /справкой/.test(schSec.textContent));
   check("последний разбор с комментарием виден",
     !!schSec && /Серия сильная, подпишите кадры/.test(schSec.textContent));
+
+  const consentProc = cardEl.querySelector('[data-person-consent="processing"]');
+  const consentDist = cardEl.querySelector('[data-person-consent="distribution"]');
+  check("согласие на обработку показывает скан и кнопку открытия", !!consentProc &&
+    !!consentProc.querySelector('img[alt*="обработку"]') &&
+    consentProc.querySelector('a').getAttribute('href').includes('private-media'));
+  check("второе согласие отдельно сообщает об отсутствии скана и не предлагает одобрение", !!consentDist &&
+    /не загружен или недоступен/.test(consentDist.textContent) && !consentDist.querySelector('[data-person-consent-decision]'));
+  consentProc.querySelector('[data-person-consent-decision="approved"]').click();
+  await new Promise((r2) => setTimeout(r2, 20));
+  check("одобряется показанная версия конкретного согласия", dom.window.__consentReviews.length === 1 &&
+    dom.window.__consentReviews[0].id === 'c_proc' && dom.window.__consentReviews[0].decision === 'approved' &&
+    dom.window.__consentReviews[0].scan === '/api/index.php?action=private-media&id=123');
 
   const contentPanel = doc.querySelector('[data-panel="content"]');
   check("очередь материалов отрисована", !!contentPanel && /Двор на Лесной/.test(contentPanel.textContent));
