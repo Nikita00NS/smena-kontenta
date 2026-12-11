@@ -106,6 +106,12 @@ const ISSUED_CARD = {
     const doc = dom.window.document;
     check("с двумя согласиями редактор открывается", !!doc.querySelector("[data-write-form]"));
     check("гейт не показывается", !doc.querySelector(".write-gate"));
+    const form = doc.querySelector("[data-write-form]");
+    const submit = form.querySelector('[data-action="submit"]');
+    submit.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    check("перед отправкой требуется подтверждение редакционной политики", /подтвердите соблюдение редакционной политики/.test(form.querySelector('[data-write-status]').textContent));
+    check("черновик можно сохранять без подтверждения", !!form.querySelector('[name="editorialPolicy"]') && !form.querySelector('[name="editorialPolicy"]').required);
     dom.window.close();
   }
 

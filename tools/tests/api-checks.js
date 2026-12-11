@@ -213,7 +213,7 @@ const blankJpegProbe = Buffer.from(
       return array('ok' => true, 'error' => '');
     }\n` + srcSmtp.slice(smtpEnd);
   srcSmtp = srcSmtp.replace("function mail_send($to, $subject, $text, $html = '', $kind = '') {",
-    "function mail_send($to, $subject, $text, $html = '', $kind = '') { file_put_contents(__DIR__ . '/mail-capture.json', json_encode(array('to' => $to, 'subject' => $subject, 'text' => $text, 'kind' => $kind))); return true;");
+    "function mail_send($to, $subject, $text, $html = '', $kind = '') { file_put_contents(__DIR__ . '/mail-capture.json', json_encode(array('to' => $to, 'subject' => $subject, 'text' => $text, 'kind' => $kind))); return !file_exists(__DIR__ . '/mail-fail');");
   await php.writeFile("/site/api/smtp.php", srcSmtp);
   await php.writeFile("/smena-data/mail.json", JSON.stringify({
     host: "smtp.example.ru", port: 465, secure: "ssl", user: "u@smenakontenta.ru",
@@ -399,6 +399,19 @@ const blankJpegProbe = Buffer.from(
   r = await call("me", { token: token3 });
   check("текущая сессия жива", r.ok === true, r);
 
+  // Настройка видимого объявления и подписи шапки, включая быстрый режим работ.
+  r = await call("site-save", { token: token2, maintenance: false, noticeOn: true, notice: "Новое объявление" });
+  check("участник не меняет объявление и шапку", r.ok === false && r.code === 403, r);
+  r = await call("site-save", { token: token3, maintenance: false, noticeOn: true, notice: "Занятия открыты",
+    noticeUrl: "/school", noticeLinkText: "Программа", headerLabel: "Приём заявок", headerUrl: "https://example.org/join" });
+  check("редакция сохраняет объявления и надпись шапки", r.ok === true && r.site.noticeUrl === "/school" && r.site.headerLabel === "Приём заявок", r);
+  r = await call("site-save", { token: token3, maintenance: true, noticeOn: true, notice: "Занятия открыты" });
+  check("быстрое включение работ не удаляет ссылки и текст шапки", r.ok === true && r.site.noticeUrl === "/school" && r.site.headerLabel === "Приём заявок", r);
+  r = await call("site-save", { token: token3, maintenance: false, noticeOn: false, notice: "", noticeUrl: "javascript:alert(1)" });
+  check("опасная ссылка в объявлении отклоняется", r.ok === false, r);
+  r = await call("site-save", { token: token3, maintenance: false, noticeOn: false, notice: "", noticeUrl: "", noticeLinkText: "", headerLabel: "Набор авторов открыт", headerUrl: "/join" });
+  check("режим работ после проверки выключен", r.ok === true && r.site.maintenance === false, r);
+
   // 7. загрузка файлов: подпись проверяется
   const fakePng = "data:image/png;base64," + Buffer.from("<html>не картинка</html>").toString("base64");
   r = await call("media-upload", { token: token3, data: fakePng });
@@ -437,9 +450,13 @@ const blankJpegProbe = Buffer.from(
   check("редакция сохраняет настройку авторов", r.ok === true && r.limit === 5, r);
 
   // 9б. карта по должности: сотруднику не нужно пять опубликованных материалов
+  r = await call("card-apply", { token: token3, delivery: "personal", fullName: "Никита Сирик", phone: "9000000000", agree: true });
+  check("для заявки на карту требуется мотивация", r.ok === false && /30/.test(r.error), r);
+  r = await call("card-request", { token: token3, authorKey: "legacy-author-key", posts: ["1", "1", "1", "1", "1"] });
+  check("старая форма с повторёнными материалами больше не обходит новую заявку", r.ok === false && r.code === 410, r);
   r = await call("card-apply", { token: token3, delivery: "personal",
-    fullName: "Никита Сирик", phone: "9000000000", agree: true });
-  check("сотрудник подаёт заявку на карту без материалов", r.ok === true, r);
+    fullName: "Никита Сирик", phone: "9000000000", agree: true, motivation: "Хочу рассказывать о городских событиях и представлять редакцию на открытых мероприятиях." });
+  check("сотрудник подаёт заявку на карту без материалов", r.ok === true && r.request.motivation.indexOf("городских событиях") >= 0, r);
   check("заявка помечена «по должности»", r.ok && r.request && r.request.byRole === true, r.request);
 
   // 10. восстановление: известный/неизвестный адрес и повторная заявка не различаются
@@ -772,8 +789,8 @@ const blankJpegProbe = Buffer.from(
   check("модули добавляет только редакция школы", r.ok === false && r.code === 403, r);
   r = await call("school-module-add", { token: token3, cohortId: cohortId, assignmentId: assignmentId,
     title: "Модуль 1: герой в кадре", body: "Смотрите на героя, а не на улицу: один человек, одно действие.",
-    checklist: "Три кадра с героем, подписи с именами" });
-  check("модуль добавляется к заданию", r.ok === true && r.module && r.module.assignmentId === assignmentId, r);
+    checklist: "Три кадра с героем, подписи с именами", videoUrl: "https://example.org/lesson.mp4", slidesUrl: "https://example.org/slides.pdf" });
+  check("модуль добавляется к заданию с видео и презентацией", r.ok === true && r.module && r.module.assignmentId === assignmentId && r.module.videoUrl === "https://example.org/lesson.mp4" && r.module.slidesUrl === "https://example.org/slides.pdf", r);
   const moduleId = r.ok ? r.module.id : "";
   r = await call("school-module-complete", { token: tokenNoSchool, moduleId: moduleId });
   check("урок нельзя отметить без зачисления в набор", r.ok === false && r.code === 403, r);
@@ -781,12 +798,14 @@ const blankJpegProbe = Buffer.from(
   check("ученик отмечает урок пройденным и получает баллы", r.ok === true && r.completed === true && r.awarded === 2, r);
   r = await call("school-module-complete", { token: token2b, moduleId: moduleId });
   check("повторная отметка урока не начисляет баллы повторно", r.ok === true && r.awarded === 0, r);
+  r = await call("school-module-set", { token: token3, id: moduleId, videoUrl: "javascript:alert(1)" });
+  check("небезопасная ссылка на видео в уроке отклоняется", r.ok === false, r);
   r = await call("school-module-set", { token: token3, id: moduleId, checklist: "Три кадра с героем, подписи с именами, звук чистый" });
   check("модуль правится", r.ok === true && /звук чистый/.test(r.module.checklist), r);
   r = await call("school-my-course", { token: token2b });
   check("курс показывает задание, пройденный урок и материал",
     r.ok === true && (r.assignments || []).length === 1 && (r.subs || []).length === 0 &&
-    (r.modules || []).length === 1 && /звук чистый/.test(r.modules[0].checklist) &&
+    (r.modules || []).length === 1 && /звук чистый/.test(r.modules[0].checklist) && r.modules[0].videoUrl === "https://example.org/lesson.mp4" && r.modules[0].slidesUrl === "https://example.org/slides.pdf" &&
     (r.completedModules || []).indexOf(moduleId) !== -1, r);
   r = await call("school-cohort-students", { token: token3, cohortId: cohortId });
   check("прогресс ученика по урокам виден редакции",
@@ -1288,13 +1307,25 @@ const blankJpegProbe = Buffer.from(
   await verifyAll();
   const meA = await call("me", { token: tokenA });
   const authorId = meA.user.id;
+  r = await call("user-message", { token: token4, id: authorId, text: "Приглашение на собеседование" });
+  check("посторонний не может приглашать участника от имени редакции", r.ok === false && r.code === 403, r);
+  await php.writeFile("/site/api/mail-fail", "1");
+  r = await call("user-message", { token: token3, id: authorId, text: "Приглашаем на собеседование, ответьте через поддержку." });
+  await php.unlink("/site/api/mail-fail");
+  check("приглашение сохраняется в кабинете, даже если письмо не отправлено", r.ok === true && r.message.mailed === false, r);
+  r = await call("messages-mine", { token: tokenA });
+  check("участник видит своё приглашение", r.ok === true && r.messages.some((m) => /Приглашаем на собеседование/.test(m.text)), r);
+  r = await call("messages-mine", { token: token4 });
+  check("другой участник не видит приглашение", r.ok === true && !r.messages.some((m) => /Приглашаем на собеседование/.test(m.text)), r);
+  r = await call("mail-log", { token: token3 });
+  check("попытка письма участнику отражена в журнале почты", r.ok === true && r.entries.some((m) => m.template === "participant-message" && m.ok === false), r);
 
   const article = {
     token: tokenA, requestId: "stage1-submit-0001", authorKey: "stage-author-key",
     title: "Проверка надёжной отправки материала",
     excerpt: "Описание достаточно длинное для проверки серверной валидации.",
     body: "Текст материала для проверки идемпотентности. ".repeat(12),
-    topic: "Проверка", format: "Статья", region: "moskva",
+    topic: "Проверка", format: "Статья", region: "moskva", coauthors: ["Анна Автор", "Пётр Автор"],
   };
   r = await call("submit", Object.assign({}, article, { token: "" }));
   check("этап 1: отправка без входа закрыта", r.ok === false && r.code === 401, r);
@@ -1392,12 +1423,14 @@ const blankJpegProbe = Buffer.from(
 
   // Идемпотентность отправки и проверки
   r = await call("submit", article);
-  check("этап 1: материал отправлен в очередь", r.ok === true && r.direct === false && r.post.status === "pending", r);
+  check("этап 1: материал отправлен в очередь", r.ok === true && r.direct === false && r.post.status === "pending" && r.post.coauthors.join(", ") === "Анна Автор, Пётр Автор", r);
   const postId = r.ok ? r.post.id : "";
   r = await call("submit", article);
   check("этап 1: повтор той же отправки не создаёт дубль", r.ok === true && r.replayed === true && r.post.id === postId, r);
   r = await call("submit", Object.assign({}, article, { body: article.body + " Другой текст." }));
   check("этап 1: тот же ключ с другим текстом отклонён", r.ok === false && r.code === 409, r);
+  r = await call("submit", Object.assign({}, article, { coauthors: ["Другой соавтор"] }));
+  check("тот же ключ с изменёнными соавторами отклонён", r.ok === false && r.code === 409, r);
   r = await call("submit", Object.assign({}, article, { requestId: "stage1-submit-0002" }));
   check("этап 1: новый ключ создаёт новый материал", r.ok === true && r.post.id !== postId, r);
   const postId2 = r.ok ? r.post.id : "";
@@ -1412,6 +1445,17 @@ const blankJpegProbe = Buffer.from(
   check("этап 1: повторное одобрение не удваивает баллы", r.ok === true && r.balance === balanceAfterPost, r);
   r = await call("review", { token: token3, confirm: confirmD, id: postId2, decision: "reject", note: "Нужны правки" });
   check("этап 1: отказ сохраняется", r.ok === true && r.post.status === "rejected", r);
+  const revision = Object.assign({}, article, { originalId: postId2, requestId: "stage1-revision-001", body: article.body + " Исправленный текст.", coauthors: ["Новый соавтор"] });
+  r = await call("submit", Object.assign({}, revision, { token: token4 }));
+  check("чужой материал нельзя отправить повторно", r.ok === false, r);
+  r = await call("submit", Object.assign({}, revision, { originalId: postId, requestId: "stage1-published-change" }));
+  check("опубликованный материал нельзя перезаписать", r.ok === false && r.code === 409, r);
+  r = await call("submit", revision);
+  check("доработанный материал возвращается в очередь с прежним номером", r.ok === true && r.post.id === postId2 && r.post.status === "pending" && /Исправленный/.test(r.post.body) && r.post.coauthors[0] === "Новый соавтор", r);
+  r = await call("submit", revision);
+  check("повтор доработанной отправки не создаёт дубль", r.ok === true && r.replayed === true && r.post.id === postId2, r);
+  r = await call("submit", Object.assign({}, revision, { requestId: "stage1-revision-002" }));
+  check("находящийся на проверке материал нельзя перезаписать", r.ok === false && r.code === 409, r);
 
   // Портфолио: решение и баллы пишутся один раз
   r = await call("portfolio-send", { token: tokenA, title: "Работа для проверки этапа", about: "Описание работы достаточно длинное для проверки сервера.", files: [realPng] });
@@ -1431,7 +1475,7 @@ const blankJpegProbe = Buffer.from(
   // Карта по должности: согласие, решение, баллы, повтор
   r = await call("user-access", { token: token3, id: authorId, access: "Сотрудник" });
   check("этап 1: роль сотрудника выдана", r.ok === true, r);
-  r = await call("card-apply", { token: tokenA, delivery: "personal", fullName: "Этап Автор", phone: "9000000000", agree: true });
+  r = await call("card-apply", { token: tokenA, delivery: "personal", fullName: "Этап Автор", phone: "9000000000", agree: true, motivation: "Хочу рассказывать о городских событиях и представлять редакцию на открытых мероприятиях." });
   check("этап 1: сотрудник подаёт заявку на карту", r.ok === true && r.request.byRole === true, r);
   const cardId = r.ok ? r.request.id : "";
   r = await call("card-review", { token: token3, confirm: confirmD, id: cardId, decision: "approve", place: "Москва" });
@@ -1812,7 +1856,7 @@ const blankJpegProbe = Buffer.from(
   r = await call("user-access", { token: token3, id: postAuthorId, access: "Сотрудник" });
   check("этап 4: второй автор временно получает право подать заявку по должности", r.ok === true, r);
   r = await call("card-apply", { token: tokenP, delivery: "post", fullName: "Почтовый Автор", phone: "9000000001",
-    city: "Москва", index: "123456", address: "Москва, ул. Примерная, д. 1", agree: true });
+    city: "Москва", index: "123456", address: "Москва, ул. Примерная, д. 1", agree: true, motivation: "Хочу рассказывать о городских событиях и представлять редакцию на открытых мероприятиях." });
   const postalCardId = r.ok && r.request ? r.request.id : "";
   check("этап 4: почтовая заявка содержит способ доставки", r.ok === true && r.request.delivery.method === "post", r);
   r = await call("card-review", { token: token3, confirm: confirmD, id: postalCardId,
@@ -2251,7 +2295,7 @@ const blankJpegProbe = Buffer.from(
   await verifyAll();
   const vaultMemberMe = await call("me", { token: vaultMemberToken });
   const vaultMemberId = vaultMemberMe && vaultMemberMe.user ? vaultMemberMe.user.id : "";
-  const vaultManagerReg = await call("reg", { name: "Проверяющий Банка", email: "vault-manager@example.ru", pass: "parol1234", region: "moskva" });
+  const vaultManagerReg = await call("reg", { name: "Проверяющий Банка", email: "vault-manager@example.ru", pass: "parol1234", region: "moskva" }, "203.0.113.88");
   const vaultManagerToken = vaultManagerReg.ok ? vaultManagerReg.token : "";
   await verifyAll();
   const vaultManagerMe = await call("me", { token: vaultManagerToken });

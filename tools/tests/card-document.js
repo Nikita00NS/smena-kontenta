@@ -74,6 +74,7 @@ const CARD = {
     url: "https://smenakontenta.ru/profile/",
     runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) {
+      w.localStorage.setItem("smena_lang", "ru");
       w.scrollTo = () => {};
       w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
       w.localStorage.setItem("smena_token_v1", "probe-token");
@@ -92,6 +93,11 @@ const CARD = {
   const box = doc.querySelector("[data-profile-card]");
   check(!errors.length, "кабинет с действующей картой открывается без ошибок", errors.slice(0, 3));
   check(!!box && /СК-2026-0042/.test(box.textContent), "номер действующей карты показан");
+  const overview = doc.querySelector('[data-cab-panel="overview"]');
+  check(/Ваша пресс-карта действует/.test(overview.querySelector('[data-overview-next]').textContent), "обзор учитывает выданную карту");
+  check(/Действует/i.test(overview.querySelector('[data-overview-card-kpi]').textContent), "плитка показывает статус карты", overview.querySelector('[data-overview-card-kpi]').textContent);
+  check(!box.querySelector('.pcard-steps'), "выданной карте не показывают путь к получению");
+  check(doc.querySelector('[data-card-app]').hidden, "заявка скрыта для выданной карты");
   check(/Заявка одобрена/.test(box.textContent) && /1 ноября 2026/.test(box.textContent),
     "в кабинете показана дата одобрения заявки");
   check(/Фактическая передача/.test(box.textContent) && /не отмечена/.test(box.textContent),
