@@ -232,6 +232,8 @@ function schoolAdminOverrides(caps) {
       localStorage.setItem("smena_user_v1", JSON.stringify({ id: "u_sch", name: "Школа Тест", email: "sch@example.ru", createdAt: "2026-11-01T00:00:00Z" }));
       schApp = { id: "sc_1", status: "accepted", direction: "Фотография", createdAt: "2026-11-10T00:00:00Z" };
       Store.consent = function () { return { status: "approved" }; };
+      Store.schoolChatList = function () { return Promise.resolve({ ok: true, messages: [{ id: "msg_1", name: "Преподаватель", text: "Вопросы по уроку?", createdAt: "2026-12-01T12:00:00Z", canDelete: false }] }); };
+      Store.schoolChatSend = function (id, text) { window.sentSchoolChat = { id: id, text: text }; return Promise.resolve({ok:true}); };
       var courseSent = null;
       var quizSubmitted = null;
       Store.schoolMyCourse = function () {
@@ -291,13 +293,21 @@ function schoolAdminOverrides(caps) {
     const host = doc.querySelector("[data-school-course]");
     check("курс принятому ученику открывается", !!sec && !sec.hidden && !!host && /Набор 001/.test(host.textContent));
     const tabs = Array.from(host.querySelectorAll("[data-school-tab]"));
-    check("кабинет курса показывает шесть вкладок", tabs.length === 6 &&
-      ["overview", "lessons", "tasks", "tests", "calendar", "feedback"].every((name) =>
+    check("кабинет курса показывает семь вкладок", tabs.length === 7 &&
+      ["overview", "lessons", "tasks", "tests", "calendar", "feedback", "chat"].every((name) =>
         tabs.some((tab) => tab.getAttribute("data-school-tab") === name)));
     check("хеш ссылки восстанавливает вкладку курса",
       dom.window.location.hash === "#course/lessons" &&
       host.querySelector('[data-school-tab="lessons"]').getAttribute("aria-selected") === "true" &&
       !host.querySelector('[data-school-view="lessons"]').hidden);
+    host.querySelector('[data-school-tab="chat"]').click();
+    await new Promise((r) => setTimeout(r, 20));
+    const chat = host.querySelector('[data-school-chat]');
+    check("ученик видит обсуждение набора", !!chat && /Вопросы по уроку/.test(chat.textContent));
+    chat.querySelector('[data-sch-chat-text]').value = "Можно уточнить задание?";
+    chat.querySelector('[data-sch-chat-form]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    check("ученик отправляет сообщение в свой набор", dom.window.sentSchoolChat && dom.window.sentSchoolChat.id === "sc_1" && /уточнить/.test(dom.window.sentSchoolChat.text));
     const programTab = host.querySelector('[data-school-tab="lessons"]');
     if (programTab) programTab.click();
     const program = host.querySelector('[data-school-item="module"][data-school-id="scm_1"]');
