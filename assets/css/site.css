@@ -10371,3 +10371,9 @@ body.school-studio-mode #course[hidden] { display: none !important; }
 .support-workspace--expanded { position: fixed !important; inset: 0; z-index: 300; width: 100%; max-width: none; padding: clamp(18px, 3vw, 40px) !important; overflow: auto; background: var(--paper); }
 .support-workspace--expanded .editorial-queue { max-width: 1100px; }
 .support-workspace__answer { flex: 1 1 100%; min-height: 110px; width: 100%; padding: 12px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); resize: vertical; font: inherit; }
+.school-chat { padding: 20px; margin: 20px 0; }
+.school-chat__message { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.school-chat__message p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.school-chat__message small { color: var(--muted); }
+.school-chat__message button { border: 0; background: none; text-decoration: underline; cursor: pointer; font: inherit; }
+.school-chat textarea { display: block; width: 100%; min-height: 90px; margin: 8px 0; padding: 10px; font: inherit; resize: vertical; }

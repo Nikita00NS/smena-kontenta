@@ -578,6 +578,7 @@ function school_platform_routes($act, $dir) {
         'school-module-add', 'school-module-set', 'school-module-delete', 'school-module-complete',
         'school-modules', 'school-cohort-csv',
         'school-calendar', 'school-event-add', 'school-event-set', 'school-event-delete',
+        'school-chat-list', 'school-chat-send', 'school-chat-delete',
         'school-quiz-add', 'school-quiz-delete', 'school-quizzes',
         'school-quiz-submit', 'school-quiz-results', 'school-diary',
         'school-sub-remind',
@@ -588,6 +589,44 @@ function school_platform_routes($act, $dir) {
     $in = body();
     $me = user_by_token($dir, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
+
+    /* Общение внутри набора: доступ только ученикам своего набора и редакции школы. */
+    if (in_array($act, array('school-chat-list', 'school-chat-send', 'school-chat-delete'), true)) {
+        $cohortId = text(isset($in['cohortId']) ? (string) $in['cohortId'] : '', 40);
+        school_require_cohort_access($dir, $me, $cohortId);
+        $file = $dir . '/school-chat.json';
+        $rows = read_json($file, array());
+        if (!is_array($rows)) $rows = array();
+        $moderator = can($me, 'school.manage') || can($me, 'school.teach');
+        if ($act === 'school-chat-send') {
+            $message = text(isset($in['text']) ? $in['text'] : '', 1500);
+            if (slen($message) < 1) fail('Напишите сообщение.');
+            $row = array('id' => 'schmsg_' . bin2hex(random_bytes(8)), 'cohortId' => $cohortId,
+                'userId' => $me['id'], 'name' => $me['name'], 'text' => $message, 'createdAt' => date('c'));
+            $rows[] = $row;
+            if (!write_json($file, $rows)) fail('Не удалось сохранить сообщение.', 500);
+            respond(array('ok' => true, 'message' => $row));
+        }
+        if ($act === 'school-chat-delete') {
+            $id = text(isset($in['id']) ? (string) $in['id'] : '', 40);
+            $found = false;
+            foreach ($rows as $i => $row) {
+                if ((isset($row['id']) ? $row['id'] : '') !== $id || (isset($row['cohortId']) ? $row['cohortId'] : '') !== $cohortId) continue;
+                if (!$moderator && (isset($row['userId']) ? $row['userId'] : '') !== $me['id']) fail('Можно удалить только своё сообщение.', 403);
+                unset($rows[$i]); $found = true; break;
+            }
+            if (!$found) fail('Сообщение не найдено.', 404);
+            if (!write_json($file, array_values($rows))) fail('Не удалось удалить сообщение.', 500);
+            respond(array('ok' => true));
+        }
+        $visible = array();
+        foreach ($rows as $row) if ((isset($row['cohortId']) ? $row['cohortId'] : '') === $cohortId) {
+            $row['canDelete'] = $moderator || (isset($row['userId']) && $row['userId'] === $me['id']);
+            unset($row['userId'], $row['cohortId']);
+            $visible[] = $row;
+        }
+        respond(array('ok' => true, 'messages' => array_slice($visible, -200)));
+    }
 
     /* ---- календарь курса: ручные события и автоматические дедлайны ---- */
     if ($act === 'school-calendar') {

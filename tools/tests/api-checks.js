@@ -755,6 +755,27 @@ const blankJpegProbe = Buffer.from(
   const meNoSchool = await call("me", { token: tokenNoSchool });
   r = await call("school-assignments", { token: tokenNoSchool, cohortId: cohortId });
   check("чужой набор не раскрывает список заданий", r.ok === false && r.code === 403, r);
+  r = await call("school-chat-list", { token: tokenNoSchool, cohortId: cohortId });
+  check("чат набора закрыт незачисленным", r.ok === false && r.code === 403, r);
+  r = await call("school-chat-send", { token: tokenNoSchool, cohortId: cohortId, text: "Посторонний" });
+  check("незачисленный не пишет в чат", r.ok === false && r.code === 403, r);
+  r = await call("school-chat-send", { token: token2b, cohortId: cohortId, text: "Вопрос преподавателю" });
+  check("ученик отправляет сообщение в чат", r.ok === true && !!r.message.id, r);
+  const schoolMessageId = r.ok ? r.message.id : "";
+  r = await call("school-chat-list", { token: token3, cohortId: cohortId });
+  check("редакция видит сообщения своего курса и может их удалить", r.ok === true && r.messages.some(m => m.id === schoolMessageId && m.text === "Вопрос преподавателю" && m.canDelete && !m.userId), r);
+  r = await call("school-chat-send", { token: token3, cohortId: cohortId, text: "Ответ преподавателя" });
+  const teacherMessageId = r.ok ? r.message.id : "";
+  r = await call("school-chat-delete", { token: token2b, cohortId: cohortId, id: teacherMessageId });
+  check("ученик не удаляет чужое сообщение", r.ok === false && r.code === 403, r);
+  r = await call("school-chat-delete", { token: token2b, cohortId: cohortId, id: schoolMessageId });
+  check("ученик удаляет своё сообщение", r.ok === true, r);
+  r = await call("school-chat-delete", { token: token3, cohortId: cohortId, id: teacherMessageId });
+  check("преподаватель удаляет своё сообщение", r.ok === true, r);
+  r = await call("school-chat-send", { token: token2b, cohortId: cohortId, text: "Сообщение для модерации" });
+  const moderatedId = r.ok ? r.message.id : "";
+  r = await call("school-chat-delete", { token: token3, cohortId: cohortId, id: moderatedId });
+  check("редакция может модерировать сообщение ученика", r.ok === true, r);
   r = await call("school-calendar", { token: tokenNoSchool, cohortId: cohortId });
   check("календарь закрыт для незачисленного участника", r.ok === false && r.code === 403, r);
   r = await call("school-event-add", { token: token2b, cohortId: cohortId, title: "Встреча редакции",
@@ -1129,6 +1150,8 @@ const blankJpegProbe = Buffer.from(
   r = await call("school-cohort-create", { token: schoolRoleProbeToken, name: "Набор проверки прав" });
   check("school.manage управляет наборами", r.ok === true && r.cohort && r.cohort.open === false, r);
   const managedProbeCohortId = r.ok ? r.cohort.id : "";
+  r = await call("school-chat-list", { token: token2b, cohortId: managedProbeCohortId });
+  check("ученик не читает чат другого набора", r.ok === false && r.code === 403, r);
   r = await call("school-cohort-create", { token: schoolRoleProbeToken, name: "набор 001" });
   check("school.manage распознаёт дубликат набора без учёта регистра", r.ok === false && r.code === 409, r);
   r = await call("school-sub-queue", { token: schoolRoleProbeToken, cohortId: cohortId });

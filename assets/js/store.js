@@ -1339,6 +1339,9 @@ window.Store = (function () {
     });
   }
   function schoolMyCourse() { return withToken("school-my-course"); }
+  function schoolChatList(cohortId) { return withToken("school-chat-list", { cohortId: cohortId }); }
+  function schoolChatSend(cohortId, text) { return withToken("school-chat-send", { cohortId: cohortId, text: text }); }
+  function schoolChatDelete(cohortId, id) { return withToken("school-chat-delete", { cohortId: cohortId, id: id }); }
   function schoolCalendar(cohortId, from, to) {
     return withToken("school-calendar", { cohortId: cohortId || "", from: from || "", to: to || "" });
   }
@@ -2417,6 +2420,9 @@ window.Store = (function () {
     schoolSubQueue: schoolSubQueue,
     schoolSubReview: schoolSubReview,
     schoolMyCourse: schoolMyCourse,
+    schoolChatList: schoolChatList,
+    schoolChatSend: schoolChatSend,
+    schoolChatDelete: schoolChatDelete,
     schoolCalendar: schoolCalendar,
     schoolEventAdd: schoolEventAdd,
     schoolEventSet: schoolEventSet,

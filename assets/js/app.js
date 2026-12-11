@@ -5927,7 +5927,8 @@
               : "") +
             "</div>"
           : "";
-        zone.innerHTML = addHtml + listHtml + calendarHtml + modulesHtml + quizzesHtml + studentsHtml + diaryHtml + queueHtml;
+        zone.innerHTML = addHtml + listHtml + calendarHtml + '<div data-sch-admin-chat></div>' + modulesHtml + quizzesHtml + studentsHtml + diaryHtml + queueHtml;
+        mountSchoolChat($("[data-sch-admin-chat]", zone), currentId);
         bindModules();
         bindQuizzes();
 
@@ -8859,6 +8860,45 @@
       '<span class="form__note" data-school-note></span></div></form></div>';
   }
 
+  /* Общий чат набора: открывается по запросу, без автоматической передачи внешним сервисам. */
+  function mountSchoolChat(host, cohortId) {
+    if (!host || !Store.schoolChatList) return;
+    host.innerHTML = '<div class="panel school-chat"><div class="panel__head"><h3>Обсуждение набора</h3>' +
+      '<button type="button" class="btn btn--ghost btn--sm" data-sch-chat-refresh>Обновить</button></div>' +
+      '<p class="form__note">Сообщения видят зачисленные участники и редакция школы. Показаны последние 200 сообщений; более ранние остаются в хранилище. Не отправляйте личные документы и другие чувствительные данные.</p>' +
+      '<div data-sch-chat-list aria-live="polite"><p class="form__note">Загружаем сообщения…</p></div>' +
+      '<form data-sch-chat-form><label>Сообщение<textarea data-sch-chat-text rows="3" maxlength="1500" required></textarea></label>' +
+      '<div class="row"><button class="btn btn--accent btn--sm" type="submit">Отправить</button><span data-sch-chat-note class="form__note" role="status"></span></div></form></div>';
+    var list = $("[data-sch-chat-list]", host), form = $("[data-sch-chat-form]", host);
+    var note = $("[data-sch-chat-note]", host), input = $("[data-sch-chat-text]", host);
+    function load() {
+      return Store.schoolChatList(cohortId).then(function (res) {
+        var messages = res.messages || [];
+        list.innerHTML = messages.length ? messages.map(function (m) {
+          return '<article class="school-chat__message"><div><b>' + esc(m.name) + '</b> <small>' + esc(fmtDate(m.createdAt)) + ' ' + esc(fmtTime(m.createdAt)) + '</small>' +
+            (m.canDelete ? ' <button type="button" data-sch-chat-delete="' + esc(m.id) + '">Удалить</button>' : '') + '</div><p>' + esc(m.text) + '</p></article>';
+        }).join("") : '<p class="form__note">Пока сообщений нет.</p>';
+        $$("[data-sch-chat-delete]", list).forEach(function (button) {
+          button.addEventListener("click", function () {
+            if (!window.confirm("Удалить сообщение?")) return;
+            button.disabled = true;
+            Store.schoolChatDelete(cohortId, button.getAttribute("data-sch-chat-delete")).then(load, function (err) {
+              button.disabled = false; note.textContent = (err && err.message) || "Не удалось удалить сообщение.";
+            });
+          });
+        });
+      }, function (err) { note.textContent = (err && err.message) || "Не удалось загрузить сообщения."; list.innerHTML = ""; });
+    }
+    $("[data-sch-chat-refresh]", host).addEventListener("click", load);
+    form.addEventListener("submit", function (e) {
+      e.preventDefault(); var value = input.value.trim(); if (!value) return;
+      var button = form.querySelector('button[type="submit"]'); button.disabled = true; note.textContent = "Отправляем…";
+      Store.schoolChatSend(cohortId, value).then(function () { input.value = ""; note.textContent = "Сообщение отправлено."; button.disabled = false; return load(); },
+        function (err) { button.disabled = false; note.textContent = (err && err.message) || "Не удалось отправить сообщение."; });
+    });
+    load();
+  }
+
   function mountSchoolBlock(host) {
     if (!host || !Store.schoolMine) return;
     host.innerHTML = '<p class="form__note">Проверяем заявки…</p>';
@@ -9392,6 +9432,7 @@
                 '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="tasks"><span class="school-studio__nav-icon">▤</span>Задания' + (navBadges.tasks ? '<span class="school-studio__count">' + navBadges.tasks + '</span>' : '') + '</button>' +
                 '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="tests"><span class="school-studio__nav-icon">✓</span>Тесты' + (navBadges.tests ? '<span class="school-studio__count">' + navBadges.tests + '</span>' : '') + '</button>' +
                 '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="calendar"><span class="school-studio__nav-icon">▦</span>Календарь</button>' +
+                '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="chat"><span class="school-studio__nav-icon">✉</span>Общение</button>' +
                 '<button class="school-studio__nav-btn" type="button" role="tab" aria-selected="false" data-school-tab="feedback"><span class="school-studio__nav-icon">↳</span>Разборы</button>' +
               '</nav><div class="school-studio__sidebar-bottom"><a href="/profile"><span class="school-studio__avatar">' + esc(profileInitial) + '</span><span><b>' + esc(studioFirstName) + '</b><small>Личный кабинет</small></span><i aria-hidden="true">→</i></a></div></aside>' +
             '<div class="school-studio__main"><header class="school-studio__top"><span>МЕДИАШКОЛА <i>/</i> КАБИНЕТ УЧЕНИКА</span><div><span class="school-studio__cohort">' + esc(cohort.name) + '</span><a href="/profile">' + esc(studioName) + '</a></div></header>' +
@@ -9409,11 +9450,14 @@
                 '<section class="school-studio__view" id="school-studio-view-tasks" data-school-view="tasks" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПРАКТИКА</span><h2>Задания</h2><p>Сдавай работу, следи за статусом и возвращайся к разбору редактора.</p></div><div data-course-completion-host>' + courseCompletionHtml() + '</div>' + assignmentsHtml + '</section>' +
                 '<section class="school-studio__view" id="school-studio-view-tests" data-school-view="tests" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПРОВЕРЬ СЕБЯ</span><h2>Тесты курса</h2><p>Ответы проверяются сервером. Результат и пояснения появятся после отправки.</p></div>' + (quizzesHtml || testsEmptyHtml) + '</section>' +
                 '<section class="school-studio__view" id="school-studio-view-calendar" data-school-view="calendar" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ПЛАНИРУЙ УЧЁБУ</span><h2>Календарь курса</h2><p>Дедлайны заданий и встречи редакции в одном расписании.</p></div><div data-school-calendar></div></section>' +
+                '<section class="school-studio__view" id="school-studio-view-chat" data-school-view="chat" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ВМЕСТЕ С НАБОРОМ</span><h2>Общение</h2><p>Задавайте вопросы преподавателям и участникам курса.</p></div><div data-school-chat></div></section>' +
                 '<section class="school-studio__view" id="school-studio-view-feedback" data-school-view="feedback" role="tabpanel" hidden><div class="school-studio__page-head"><span class="school-studio__eyebrow">ОБРАТНАЯ СВЯЗЬ</span><h2>Разборы</h2><p>Личные комментарии видны только тебе, групповые — всему набору.</p></div>' + personalFeedbackHtml + groupsHtml + '</section>' +
               '</div></div></div>';
         function switchStudioView(name, targetType, targetId, writeHash) {
-          var allowed = ["overview", "lessons", "tasks", "tests", "calendar", "feedback"];
+          var allowed = ["overview", "lessons", "tasks", "tests", "calendar", "feedback", "chat"];
           if (allowed.indexOf(name) < 0) name = "overview";
+          var chatHost = $("[data-school-chat]", host);
+          if (name === "chat" && chatHost && !chatHost.hasChildNodes()) mountSchoolChat(chatHost, cohort.id);
           $$("[data-school-view]", host).forEach(function (view) { view.hidden = view.getAttribute("data-school-view") !== name; });
           $$("[data-school-tab]", host).forEach(function (tab) {
             var active = tab.getAttribute("data-school-tab") === name;
