@@ -93,7 +93,11 @@ function check(name, cond, extra) {
     };
     Store.consentQueue = function () { return Promise.resolve({ ok: true, consents: [{ status: "pending" }, { status: "approved" }] }); };
     Store.adminLog = function () {
-      return Promise.resolve({ entries: [{ at: "2026-11-12T10:00:00Z", who: "Директор", action: "cards.issue", details: "СК-2026-001" }] });
+      return Promise.resolve({ entries: [
+        { at: "2026-11-12T10:00:00Z", who: "Директор", action: "card-review", details: "СК-2026-001" },
+        { at: "2026-11-12T10:00:00Z", who: "Директор", action: "points", details: "+10 — публикация" },
+        { at: "2026-11-12T10:00:00Z", who: "Директор", action: "review", details: "материал" }
+      ] });
     };
     Store.siteStatus = function () { return Promise.resolve(null); };
     Store.teamChatList = function () { return Promise.resolve({ ok: true, me: "Проверка Пульта", messages: [] }); };
@@ -235,7 +239,7 @@ function check(name, cond, extra) {
     !!doc.querySelector('[data-panel="people"] [data-card-queue], [data-panel="people"]'));
   check("бейдж на «Поддержке» равен 5",
     (doc.querySelector('[data-admin-badge="support"]') || {}).textContent === "5");
-  check("последние действия из журнала", /cards.issue/.test((doc.querySelector("[data-pulse-audit]") || {}).textContent || ""));
+  check("последние действия из журнала по-русски", /Решение по пресс-карте/.test(doc.querySelector("[data-pulse-audit]").textContent) && /Изменение баллов/.test(doc.querySelector("[data-pulse-audit]").textContent) && /Решение по материалу/.test(doc.querySelector("[data-pulse-audit]").textContent));
   check("у журнала есть фильтры", doc.querySelectorAll("[data-audit-chip]").length === 6,
     doc.querySelectorAll("[data-audit-chip]").length);
   check("участников можно выгрузить в CSV", !!doc.querySelector("[data-panel=\"people\"] [data-people-csv]"));
@@ -289,6 +293,10 @@ function check(name, cond, extra) {
   await new Promise((r2) => setTimeout(r2, 30));
   const cardEl = doc.querySelector("[data-panel=\"people\"] .pcard");
   check("карточка участника открылась", !!cardEl && /Марина Съёмкина/.test(cardEl.textContent));
+  const invite = cardEl.querySelector('[data-invite-interview]');
+  check("в карточке есть подготовка приглашения на собеседование", !!invite);
+  invite.click();
+  check("приглашение появляется в поле и не отправляется автоматически", /Приглашаем вас на собеседование/.test(cardEl.querySelector('[data-msg-text]').value) && /ещё не отправлено/.test(cardEl.querySelector('[data-msg-note]').textContent));
   const personVault = cardEl && cardEl.querySelector("[data-person-doc-vault]");
   check("в карточке только документы и запросы выбранного человека", !!personVault &&
     /Свой документ/.test(personVault.textContent) && /Свой запрос/.test(personVault.textContent) &&
@@ -339,6 +347,15 @@ function check(name, cond, extra) {
   check("переход во «Сотрудники» работает", !doc.querySelector('[data-panel="team"]').hidden);
   check("выбор запоминается", dom.window.localStorage.getItem("smena_admin_tab") === "team");
   check("приглашения сотрудников в разделе", !!doc.querySelector('[data-panel="team"] [data-invite-send]'));
+
+  const supportTab = doc.querySelector('[data-admin-tab="support"]');
+  supportTab.click();
+  const fullSupport = doc.querySelector('[data-support-fullscreen]');
+  check("поддержку можно развернуть", !!fullSupport);
+  fullSupport.click();
+  check("полноэкранная поддержка открыта", fullSupport.getAttribute("aria-pressed") === "true" && doc.body.classList.contains("support-workspace-open"));
+  doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  check("Escape закрывает полноэкранную поддержку", fullSupport.getAttribute("aria-pressed") === "false" && !doc.body.classList.contains("support-workspace-open"));
 
   const mailTab = doc.querySelector('[data-admin-tab="mail"]');
   check("вкладка «Почта» отдельным разделом", !!mailTab);

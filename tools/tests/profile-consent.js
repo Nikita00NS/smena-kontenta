@@ -63,6 +63,7 @@ function inline(html) {
   const cards = Array.from(doc.querySelectorAll("[data-consent-card]"));
   const bad = [];
 
+  if (doc.querySelector('[data-cab-panel="overview"] [data-consent-card]') && !doc.querySelector('[data-cab-panel="overview"] [data-consent-card="distribution"]')) bad.push("непринятое согласие пропало из обзора");
   if (cards.length !== 2) bad.push("карточек согласия " + cards.length + ", ожидалось 2");
   const expected = [
     { kind: "processing", title: /обработку персональных данных/, pdf: "soglasie-na-obrabotku-pd.pdf", under14: "soglasie-na-obrabotku-pd-do-14.pdf", state: "Проверено комиссией", upload: false },

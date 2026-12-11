@@ -251,7 +251,7 @@ function schoolAdminOverrides(caps) {
           modules: [{ id: "scm_1", cohortId: "sc_1", assignmentId: "as_1", title: "Модуль 1: герой в кадре",
             checklist: "Три кадра с героем, подписи с именами, звук чистый",
             body: "Смотрите на героя, а не на улицу: один человек, одно действие, один смысл кадра.",
-            order: 1 }],
+            videoUrl: "https://example.org/lesson.mp4", slidesUrl: "https://example.org/slides.pdf", order: 1 }],
           subs: [
             { id: "sb_9", assignmentId: "as_1", userId: "u_other", userName: "Марина", text: "", status: "accepted", groupNote: "Сильная серия: третий кадр — лучший, подпись короткая.", reviewedAt: "2026-11-11T10:00:00Z", group: true, points: 0 },
             { id: "sb_1", assignmentId: "as_1", userId: "u_sch", userName: "Школа Тест", text: "черновик серии", status: "returned", groupNote: "Мне не хватает героя в кадрах.", personalNote: "Третий кадр переснимите ближе к скамейке.", points: 0, attempt: 1, createdAt: "2026-11-10T10:00:00Z", reviewedAt: "2026-11-11T10:00:00Z" },
@@ -303,6 +303,7 @@ function schoolAdminOverrides(caps) {
     const program = host.querySelector('[data-school-item="module"][data-school-id="scm_1"]');
     check("вкладка «Уроки» показывает программу и материал редакции",
       !!program && /героя, а не на улицу/.test(program.textContent));
+    check("в уроке доступны видео и презентация", !!program && !!program.querySelector('video[src="https://example.org/lesson.mp4"]') && !!program.querySelector('a[href="https://example.org/slides.pdf"]'));
     check("переключение вкладки обновляет адрес курса", dom.window.location.hash === "#course/lessons", dom.window.location.hash);
     const completeLesson = program && program.querySelector("[data-module-complete]");
     if (completeLesson) completeLesson.click();
@@ -533,7 +534,7 @@ function schoolAdminOverrides(caps) {
     dom.window.close();
   }
 
-  /* 4. Кабинет: блок медиашколы в обзоре */
+  /* 4. Кабинет: блок медиашколы в своём разделе */
   {
     const { dom } = makeDom("/profile/index.html", BASE + `
       localStorage.setItem("smena_token_v1", "school-token");
@@ -542,10 +543,10 @@ function schoolAdminOverrides(caps) {
     `);
     await new Promise((r) => setTimeout(r, 2000));
     const doc = dom.window.document;
-    const overview = doc.querySelector('[data-cab-panel="overview"]');
-    check("в кабинете есть блок медиашколы", !!overview && !!overview.querySelector("[data-school-host]"));
+    const school = doc.querySelector('[data-cab-panel="school"]');
+    check("в кабинете есть блок медиашколы", !!school && !!school.querySelector("[data-school-host]"));
     check("в кабинете виден статус заявки",
-      !!overview && /Заявка на рассмотрении/.test(overview.textContent) && /Видео и монтаж/.test(overview.textContent));
+      !!school && /Заявка на рассмотрении/.test(school.textContent) && /Видео и монтаж/.test(school.textContent));
     dom.window.close();
   }
 

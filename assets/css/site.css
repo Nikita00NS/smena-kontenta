@@ -10345,3 +10345,29 @@ body.school-studio-mode #course[hidden] { display: none !important; }
   .doc-vault-card__head { align-items: flex-start; }
   .doc-vault-admin .sec-head { flex-direction: column; }
 }
+
+/* Персональный обзор и удобное поле материала */
+.profile-id__email { margin: 8px 0 0; color: var(--ink-soft); font-size: .85rem; }
+.cab-activity { margin: 22px 0; padding: 24px; background: var(--paper-2); border: 1px solid var(--line); }
+.cab-activity h2 { margin: 6px 0; }
+.cab-activity p { color: var(--ink-soft); margin: 0 0 18px; }
+.cab-activity__row { display: grid; grid-template-columns: minmax(100px, 150px) 1fr 28px; align-items: center; gap: 12px; margin-top: 12px; font-size: .9rem; }
+.cab-activity__track { height: 8px; background: var(--paper-3); border-radius: 9px; overflow: hidden; }
+.cab-activity__track i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.md-toolbar { position: sticky; top: var(--header-h, 70px); z-index: 5; background: var(--paper-2); padding: 8px; border: 1px solid var(--line); }
+.write-main #w-body { min-height: 360px; resize: vertical; overflow-y: hidden; }
+.write-policy { display: flex; gap: 10px; align-items: flex-start; font-size: .88rem; line-height: 1.5; }
+.write-policy input { flex: 0 0 auto; margin-top: .25em; }
+.write-rich { min-height: 360px; box-sizing: border-box; width: 100%; padding: 18px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font: 1rem/1.7 var(--font-text); overflow-wrap: anywhere; }
+.write-rich:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.write-rich:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+.write-rich p { margin: 0 0 1em; white-space: pre-wrap; }
+.write-rich h2 { font-size: 1.45rem; margin: 1em 0 .5em; }
+.write-rich blockquote { border-left: 3px solid var(--accent); margin: 1em 0; padding-left: 1em; color: var(--ink-soft); }
+.write-rich[hidden] { display: none; }
+.school-lesson__media { display: grid; gap: 10px; margin: 16px 0; }
+.school-lesson__media video { width: 100%; max-width: 760px; max-height: 70vh; background: #111; }
+.support-workspace-open { overflow: hidden; }
+.support-workspace--expanded { position: fixed !important; inset: 0; z-index: 300; width: 100%; max-width: none; padding: clamp(18px, 3vw, 40px) !important; overflow: auto; background: var(--paper); }
+.support-workspace--expanded .editorial-queue { max-width: 1100px; }
+.support-workspace__answer { flex: 1 1 100%; min-height: 110px; width: 100%; padding: 12px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); resize: vertical; font: inherit; }

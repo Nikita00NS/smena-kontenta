@@ -97,8 +97,8 @@ function check(name, cond, extra) {
   const panels = Array.from(doc.querySelectorAll("[data-cab-panel]"));
   const ids = tabs.map((t) => t.getAttribute("data-cab-tab"));
 
-  check("семь разделов кабинета", tabs.length === 7 && panels.length === 7, ids.join(","));
-  check("порядок разделов", ids.join(",") === "overview,posts,card,documents,progress,team,settings", ids.join(","));
+  check("восемь разделов кабинета", tabs.length === 8 && panels.length === 8, ids.join(","));
+  check("порядок разделов", ids.join(",") === "overview,posts,card,documents,progress,school,team,settings", ids.join(","));
   check("банк документов доступен отдельной вкладкой", !!doc.querySelector('[data-cab-panel="documents"] [data-documents-cabinet]'));
   doc.querySelector('[data-cab-tab="documents"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 60));
@@ -151,6 +151,14 @@ function check(name, cond, extra) {
   check("баллы и портфолио вместе",
     !!doc.querySelector('[data-cab-panel="progress"] [data-profile-points]') &&
     !!doc.querySelector('[data-cab-panel="progress"] [data-portfolio-form]'));
+
+  const overview = doc.querySelector('[data-cab-panel="overview"]');
+  check("принятые согласия не занимают обзор", !overview.querySelector("[data-consent-card]"));
+  check("принятые согласия доступны в документах", documentsPanel.querySelectorAll("[data-consent-card]").length === 2);
+  check("медиашкола в отдельном разделе", !!doc.querySelector('[data-cab-panel="school"] [data-school-host]') && !overview.querySelector("[data-school-host]"));
+  check("блок редакции не в обзоре", !!doc.querySelector('[data-cab-panel="team"] [data-profile-editorial]') && !overview.querySelector("[data-profile-editorial]"));
+  check("есть график материалов", overview.querySelectorAll(".cab-activity__row").length === 4);
+  check("при ошибке сервера статус карты не выдуман", /Не удалось загрузить статус/.test(overview.querySelector('[data-overview-next]').textContent));
 
   /* следующий шаг и плитки */
   check("есть подсказка следующего шага", !!doc.querySelector(".next-step h2"));

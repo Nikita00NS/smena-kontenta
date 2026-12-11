@@ -253,6 +253,8 @@ function school_module_public($m) {
         'title' => isset($m['title']) ? $m['title'] : '',
         'checklist' => isset($m['checklist']) ? $m['checklist'] : '',
         'body' => isset($m['body']) ? $m['body'] : '',
+        'videoUrl' => isset($m['videoUrl']) ? $m['videoUrl'] : '',
+        'slidesUrl' => isset($m['slidesUrl']) ? $m['slidesUrl'] : '',
         'order' => isset($m['order']) ? (int) $m['order'] : 0,
         'createdAt' => isset($m['createdAt']) ? $m['createdAt'] : '',
     );
@@ -883,6 +885,9 @@ function school_platform_routes($act, $dir) {
         $title = text((string) (isset($in['title']) ? $in['title'] : ''), 120);
         $checklist = text((string) (isset($in['checklist']) ? $in['checklist'] : ''), 600);
         $body = text((string) (isset($in['body']) ? $in['body'] : ''), 8000);
+        $videoUrl = text(isset($in['videoUrl']) ? $in['videoUrl'] : '', 400);
+        $slidesUrl = text(isset($in['slidesUrl']) ? $in['slidesUrl'] : '', 400);
+        if (($videoUrl !== '' && safe_media_url($videoUrl) === '') || ($slidesUrl !== '' && safe_media_url($slidesUrl) === '')) fail('Ссылки на материалы должны начинаться с http:// или https://.');
         if (slen($title) < 4) fail('Название модуля слишком короткое.');
         if (slen($body) < 20) fail('Напишите материал модуля — хотя бы 20 символов.');
         $found = false;
@@ -908,6 +913,8 @@ function school_platform_routes($act, $dir) {
             'title' => $title,
             'checklist' => $checklist,
             'body' => $body,
+            'videoUrl' => $videoUrl,
+            'slidesUrl' => $slidesUrl,
             'order' => $order,
             'createdAt' => date('c'),
         );
@@ -929,6 +936,12 @@ function school_platform_routes($act, $dir) {
                 $list[$i]['title'] = $t;
             }
             if (isset($in['checklist'])) $list[$i]['checklist'] = text((string) $in['checklist'], 600);
+            foreach (array('videoUrl', 'slidesUrl') as $field) {
+                if (!isset($in[$field])) continue;
+                $link = text($in[$field], 400);
+                if ($link !== '' && safe_media_url($link) === '') fail('Ссылки на материалы должны начинаться с http:// или https://.');
+                $list[$i][$field] = $link;
+            }
             if (isset($in['body'])) {
                 $b = text((string) $in['body'], 8000);
                 if (slen($b) < 20) fail('Материал модуля — минимум 20 символов.');

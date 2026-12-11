@@ -454,6 +454,7 @@ function public_post($post) {
         'read' => isset($post['read']) ? $post['read'] : 4,
         'date' => isset($post['date']) ? $post['date'] : $post['submittedAt'],
         'authorName' => $post['authorName'],
+        'coauthors' => isset($post['coauthors']) && is_array($post['coauthors']) ? $post['coauthors'] : array(),
         'authorRole' => isset($post['authorRole']) ? $post['authorRole'] : '',
         'authorRegion' => isset($post['authorRegion']) ? $post['authorRegion'] : '',
         'status' => $post['status'],
@@ -1365,6 +1366,12 @@ if ($act === 'submit') {
     /* кто именно отправил: по токену, если он есть. Нужно, чтобы баллы
        за публикацию начислялись конкретному аккаунту, а не «какому-то». */
     $authorName = $authorUser['name'];
+    $coauthors = array();
+    $submittedCoauthors = isset($in['coauthors']) && is_array($in['coauthors']) ? array_slice($in['coauthors'], 0, 5) : array();
+    foreach ($submittedCoauthors as $coauthor) {
+        $name = text($coauthor, 120);
+        if ($name !== '' && !in_array($name, $coauthors, true)) $coauthors[] = $name;
+    }
 
     if (slen($title) < 8) fail('Заголовок короче восьми символов.');
     if (slen($excerpt) < 20) fail('Описание короче двадцати символов.');
@@ -1374,11 +1381,53 @@ if ($act === 'submit') {
 
     $posts = read_json($DATA_DIR . '/posts.json', array());
     $fingerprint = hash('sha256', json_encode(array($title, $excerpt, $content, $authorUser['id'])));
+    $originalId = isset($in['originalId']) ? (string) $in['originalId'] : '';
+    $fingerprintMeta = array('originalId' => $originalId, 'coauthors' => $coauthors);
+    foreach (array('topic' => 60, 'format' => 60, 'region' => 80, 'image' => 400, 'imageAlt' => 200, 'video' => 400, 'audio' => 400) as $field => $limit) {
+        $fingerprintMeta[$field] = text(isset($in[$field]) ? $in[$field] : '', $limit);
+    }
+    $fingerprintMeta['gallery'] = array_values(array_slice(array_map(function ($u) {
+        return text(is_string($u) ? $u : '', 400);
+    }, isset($in['gallery']) && is_array($in['gallery']) ? $in['gallery'] : array()), 0, 12));
+    $fingerprintMeta['read'] = isset($in['read']) ? max(1, min(60, (int) $in['read'])) : 4;
+    $fingerprintV2 = hash('sha256', json_encode(array($fingerprint, $fingerprintMeta)));
     foreach ($posts as $existing) {
         if ((string) (isset($existing['authorId']) ? $existing['authorId'] : '') !== $authorUser['id'] ||
             (string) (isset($existing['requestId']) ? $existing['requestId'] : '') !== $requestId) continue;
-        if (!hash_equals((string) $existing['requestHash'], $fingerprint)) fail('Этот ключ уже использован для другого текста. Сохраните черновик заново.', 409);
+        $expected = isset($existing['requestHashV2']) ? $fingerprintV2 : $fingerprint;
+        $stored = isset($existing['requestHashV2']) ? $existing['requestHashV2'] : (isset($existing['requestHash']) ? $existing['requestHash'] : '');
+        if (!hash_equals((string) $stored, $expected)) fail('Этот ключ уже использован для другого материала. Проверьте статус отправки перед изменением.', 409);
         respond(array('ok' => true, 'post' => public_post($existing), 'direct' => false, 'replayed' => true));
+    }
+    if ($originalId !== '') {
+        if (!isset($posts[$originalId]) || !isset($posts[$originalId]['authorId']) || $posts[$originalId]['authorId'] !== $authorUser['id']) {
+            fail('Материал не найден.', 404);
+        }
+        if ($posts[$originalId]['status'] !== 'rejected') fail('Повторно отправить можно только материал, возвращённый на доработку.', 409);
+        check_rate($DATA_DIR);
+        $revised = $posts[$originalId];
+        $revised['title'] = $title;
+        $revised['excerpt'] = $excerpt;
+        $revised['body'] = $content;
+        $revised['coauthors'] = $coauthors;
+        foreach (array('topic' => 60, 'format' => 60, 'region' => 80, 'image' => 400, 'imageAlt' => 200, 'video' => 400, 'audio' => 400) as $field => $limit) {
+            $revised[$field] = text(isset($in[$field]) ? $in[$field] : '', $limit);
+        }
+        $revised['gallery'] = array_values(array_slice(array_map(function ($u) {
+            return text(is_string($u) ? $u : '', 400);
+        }, isset($in['gallery']) && is_array($in['gallery']) ? $in['gallery'] : array()), 0, 12));
+        $revised['read'] = isset($in['read']) ? max(1, min(60, (int) $in['read'])) : 4;
+        $revised['requestId'] = $requestId;
+        $revised['requestHash'] = $fingerprint;
+        $revised['requestHashV2'] = $fingerprintV2;
+        $revised['status'] = 'pending';
+        $revised['submittedAt'] = date('c');
+        $revised['reviewedAt'] = null;
+        $revised['reviewNote'] = '';
+        $revised['editorialReviews'] = array();
+        $posts[$originalId] = $revised;
+        if (!write_json($DATA_DIR . '/posts.json', $posts)) fail('Не удалось сохранить материал на сервере.', 500);
+        respond(array('ok' => true, 'post' => public_post($revised), 'direct' => false));
     }
     check_rate($DATA_DIR);
     if (count($posts) >= MAX_POSTS) fail('Хранилище заполнено, напишите редакции.', 507);
@@ -1420,7 +1469,9 @@ if ($act === 'submit') {
         'authorId' => $authorUser['id'],
         'requestId' => $requestId,
         'requestHash' => $fingerprint,
+        'requestHashV2' => $fingerprintV2,
         'authorName' => $authorName,
+        'coauthors' => $coauthors,
         'authorRole' => text(isset($in['authorRole']) ? $in['authorRole'] : '', 80),
         'authorRegion' => text(isset($in['authorRegion']) ? $in['authorRegion'] : '', 80),
         'title' => $title,
@@ -1557,6 +1608,7 @@ function card_public($card, $withDelivery = false) {
         'history' => isset($card['history']) && is_array($card['history']) ? $card['history'] : array(),
     );
     if ($withDelivery) {
+        $out['motivation'] = isset($card['motivation']) ? $card['motivation'] : '';
         $out['delivery'] = isset($card['delivery']) ? $card['delivery'] : null;
         $out['dispatch'] = isset($card['dispatch']) ? $card['dispatch'] : null;
         /* код видит только владелец и редакция: он нужен для печати карты */
@@ -1596,61 +1648,12 @@ function card_current($cards, $userId) {
     return $best;
 }
 
+/* Старый маршрут не собирал мотивацию и данные получения и позволял
+   прикладывать один материал несколько раз. Новая заявка проходит через card-apply. */
 if ($act === 'card-request') {
     $in = body();
-    $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
-    if (!$me) fail('Войдите в аккаунт.', 401);
-    require_consent($DATA_DIR, $me);
-    $key = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) (isset($in['authorKey']) ? $in['authorKey'] : ''));
-    if (strlen($key) < 8) fail('Не передан ключ автора.');
-
-    $ids = isset($in['posts']) && is_array($in['posts']) ? $in['posts'] : array();
-    if (count($ids) < card_min_posts()) {
-        fail('Для заявки нужно приложить не меньше ' . card_min_posts() . ' опубликованных материалов.');
-    }
-
-    $posts = read_json($DATA_DIR . '/posts.json', array());
-    $attached = array();
-    $numbers = array();
-    foreach ($ids as $rawId) {
-        $id = (string) $rawId;
-        if (!isset($posts[$id])) fail('Материал не найден: ' . text($id, 40));
-        $post = $posts[$id];
-        if ($post['authorKey'] !== $key || (isset($post['authorId']) && $post['authorId'] !== $me['id'])) fail('В заявке есть чужой материал.');
-        if ($post['status'] !== 'published') fail('В заявке есть неопубликованный материал.');
-        $attached[] = array(
-            'id' => $post['id'],
-            'number' => isset($post['number']) ? (int) $post['number'] : 0,
-            'title' => $post['title'],
-            'date' => isset($post['date']) ? $post['date'] : '',
-            'region' => isset($post['region']) ? $post['region'] : '',
-        );
-        $numbers[] = (int) (isset($post['number']) ? $post['number'] : 0);
-    }
-
-    $cards = read_cards($DATA_DIR);
-    if (card_active($cards, $me['id'])) fail('У вас уже есть действующая пресс-карта.', 409);
-    if (card_pending($cards, $me['id'])) fail('Заявка уже отправлена и рассматривается редакцией.', 409);
-
-    $now = date('c');
-    $cardId = new_id('c_');
-    $cards[$cardId] = array(
-        'id' => $cardId,
-        'authorKey' => $key,
-        'userId' => $me['id'],
-        'authorName' => $me['name'],
-        'authorRegion' => text(isset($in['authorRegion']) ? $in['authorRegion'] : '', 80),
-        'authorRole' => text(isset($in['authorRole']) ? $in['authorRole'] : '', 80),
-        'posts' => $attached,
-        'status' => 'pending',
-        'number' => '',
-        'note' => '',
-        'createdAt' => $now,
-        'decidedAt' => null,
-    );
-    if (!write_json($DATA_DIR . '/cards.json', $cards)) fail('Не удалось сохранить заявку.', 500);
-    check_rate($DATA_DIR);
-    respond(array('ok' => true, 'request' => card_public($cards[$cardId], true)));
+    if (!user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '')) fail('Войдите в аккаунт.', 401);
+    fail('Форма заявки обновилась. Откройте раздел «Пресс-карта» в кабинете и заполните новую форму.', 410);
 }
 
 if ($act === 'card-status') {
@@ -1716,6 +1719,9 @@ if ($act === 'card-apply') {
     if ($active) fail('У вас уже есть действующая пресс-карта: ' . $active['number'], 409);
     if (card_pending($cards, $me['id'])) fail('Заявка уже отправлена и ждёт решения редакции.', 409);
 
+    $motivation = text(isset($in['motivation']) ? $in['motivation'] : '', 2000);
+    if (slen($motivation) < 30) fail('Расскажите, зачем вам пресс-карта и как вы планируете работать: не менее 30 символов.');
+
     $method = isset($in['delivery']) ? (string) $in['delivery'] : '';
     if ($method !== 'personal' && $method !== 'post') {
         fail('Выберите, как получить карту: лично в Москве или почтой.');
@@ -1761,6 +1767,7 @@ if ($act === 'card-apply') {
         'authorRole' => isset($me['role']) ? $me['role'] : '',
         'authorEmail' => $me['email'],
         'byRole' => $byRole,
+        'motivation' => $motivation,
         'posts' => $attached,
         'status' => 'pending',
         'number' => '',
@@ -3304,6 +3311,10 @@ function site_state($dir) {
         'maintenance' => !empty($cfg['maintenance']),
         'notice' => isset($cfg['notice']) ? (string) $cfg['notice'] : '',
         'noticeOn' => !empty($cfg['noticeOn']),
+        'noticeUrl' => isset($cfg['noticeUrl']) ? (string) $cfg['noticeUrl'] : '',
+        'noticeLinkText' => isset($cfg['noticeLinkText']) ? (string) $cfg['noticeLinkText'] : '',
+        'headerLabel' => isset($cfg['headerLabel']) ? (string) $cfg['headerLabel'] : 'Набор авторов открыт',
+        'headerUrl' => isset($cfg['headerUrl']) ? (string) $cfg['headerUrl'] : '/join',
         'updatedAt' => isset($cfg['updatedAt']) ? (string) $cfg['updatedAt'] : '',
         'updatedBy' => isset($cfg['updatedBy']) ? (string) $cfg['updatedBy'] : '',
     );
@@ -3314,16 +3325,34 @@ if ($act === 'site-status') {
     respond(array('ok' => true, 'site' => $state));
 }
 
+function site_safe_link($raw) {
+    $value = text($raw, 400);
+    if ($value === '') return '';
+    if (substr($value, 0, 1) === '/' && substr($value, 0, 2) !== '//' &&
+        strpos($value, chr(92)) === false && !preg_match('/[\s"\'<>]/u', $value)) return $value;
+    return safe_media_url($value);
+}
+
 if ($act === 'site-save') {
     $in = body();
     $me = user_by_token($DATA_DIR, isset($in['token']) ? (string) $in['token'] : '');
     if (!$me) fail('Нужно войти в аккаунт.', 401);
     if (!can($me, 'site.manage')) fail('Состояние сайта меняет только директор и администрация.', 403);
 
+    $before = site_state($DATA_DIR);
+    $noticeUrl = array_key_exists('noticeUrl', $in) ? text($in['noticeUrl'], 400) : $before['noticeUrl'];
+    $headerUrl = array_key_exists('headerUrl', $in) ? text($in['headerUrl'], 400) : $before['headerUrl'];
+    if (($noticeUrl !== '' && site_safe_link($noticeUrl) === '') || ($headerUrl !== '' && site_safe_link($headerUrl) === '')) {
+        fail('Ссылка должна начинаться с /, http:// или https:// и не содержать пробелов.');
+    }
     $state = array(
         'maintenance' => !empty($in['maintenance']),
         'notice' => text(isset($in['notice']) ? $in['notice'] : '', 240),
         'noticeOn' => !empty($in['noticeOn']) && text(isset($in['notice']) ? $in['notice'] : '', 240) !== '',
+        'noticeUrl' => $noticeUrl,
+        'noticeLinkText' => array_key_exists('noticeLinkText', $in) ? text($in['noticeLinkText'], 60) : $before['noticeLinkText'],
+        'headerLabel' => array_key_exists('headerLabel', $in) ? text($in['headerLabel'], 80) : $before['headerLabel'],
+        'headerUrl' => $headerUrl !== '' ? $headerUrl : '/join',
         'updatedAt' => date('c'),
         'updatedBy' => $me['name'],
     );
@@ -3980,20 +4009,28 @@ if ($act === 'user-message') {
         'read' => false,
         'mailed' => false,
     );
-    $mailed = false;
-    if (smtp_configured($DATA_DIR)) {
-        $mailed = mail_send(
-            $target['email'],
-            'Сообщение от редакции — Смена контента',
-            "Здравствуйте, " . $target['name'] . "!\n\n" . $text . "\n\n" .
-            "Ответить можно на это письмо или из кабинета.\n\n—\n" . $me['name'] . ", Смена контента\n",
-            '',
-            'redakcia'
-        );
-    }
-    $msg['mailed'] = $mailed;
+    /* Сначала гарантируем запись в кабинете; отправка письма — отдельная попытка. */
     $list[] = $msg;
-    write_json(messages_file($DATA_DIR), $list);
+    if (!write_json(messages_file($DATA_DIR), $list)) fail('Сообщение не сохранено в кабинете и не отправлено. Попробуйте ещё раз.', 500);
+    $subject = 'Сообщение от редакции — Смена контента';
+    $mailed = mail_send(
+        $target['email'], $subject,
+        "Здравствуйте, " . $target['name'] . "!\n\n" . $text . "\n\n" .
+        "Ответить можно через поддержку на сайте.\n\n—\n" . $me['name'] . ", Смена контента\n",
+        '', 'redakcia'
+    );
+    mail_log_add($DATA_DIR, array('at' => date('c'), 'template' => 'participant-message',
+        'to' => $target['email'], 'subject' => $subject, 'kind' => 'redakcia',
+        'ok' => (bool) $mailed, 'by' => $me['email']));
+    $msg['mailed'] = (bool) $mailed;
+    $statusSaved = true;
+    if ($mailed) {
+        /* Повторно читаем журнал, чтобы не затереть сообщения, появившиеся во время SMTP. */
+        $fresh = read_messages($DATA_DIR);
+        foreach ($fresh as $i => $row) if (isset($row['id']) && $row['id'] === $msg['id']) $fresh[$i]['mailed'] = true;
+        $statusSaved = write_json(messages_file($DATA_DIR), $fresh);
+    }
+    $msg['mailStatusRecorded'] = $statusSaved;
     respond(array('ok' => true, 'message' => $msg));
 }
 

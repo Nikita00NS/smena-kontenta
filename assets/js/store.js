@@ -618,12 +618,15 @@ window.Store = (function () {
         return p.id === id && p.authorId === user.id;
       })[0];
       if (!exists) return { ok: false, error: "Материал не найден." };
+      if (exists.status === "published" || exists.status === "pending") return { ok: false, error: "Опубликованный материал или материал на проверке нельзя изменить здесь. Напишите редакции." };
       data.posts = data.posts.map(function (p) {
         if (p.id !== id) return p;
         return Object.assign({}, p, {
+          requestId: p.status === "rejected" ? "" : p.requestId,
           title: patch.title,
           excerpt: patch.excerpt,
           body: body,
+          coauthors: patch.coauthors != null ? patch.coauthors : (p.coauthors || []),
           topic: patch.topic,
           format: patch.format,
           region: patch.region,
@@ -640,9 +643,8 @@ window.Store = (function () {
           date: patch.status === "published" && p.status !== "published" ? now : p.date,
         });
       });
-      var saved = getPost(id);
       if (!write(data)) return { ok: false, error: "Не хватает места в хранилище браузера." };
-      return { ok: true, post: saved };
+      return { ok: true, post: getPost(id) };
     }
 
     var post = {
@@ -651,6 +653,7 @@ window.Store = (function () {
       title: String(patch.title || "").trim(),
       excerpt: String(patch.excerpt || "").trim(),
       body: body,
+      coauthors: patch.coauthors || [],
       topic: patch.topic,
       format: patch.format,
       region: patch.region,
@@ -742,6 +745,7 @@ window.Store = (function () {
           read: p.read,
           image: p.image,
           imageAlt: p.imageAlt,
+          gallery: p.gallery || [], video: p.video || "", audio: p.audio || "", coauthors: p.coauthors || [],
           isUserPost: true,
         };
       });
@@ -783,7 +787,7 @@ window.Store = (function () {
     if (post.status === "pending") return Promise.resolve({ ok: false, error: "Материал уже на проверке." });
     if (post.status === "published") return Promise.resolve({ ok: false, error: "Материал уже опубликован." });
 
-    var requestId = post.requestId || newRequestId();
+    var requestId = post.status === "rejected" ? newRequestId() : (post.requestId || newRequestId());
     data.posts = data.posts.map(function (p) {
       return p.id === id ? Object.assign({}, p, { requestId: requestId, remoteError: "" }) : p;
     });
@@ -1041,7 +1045,8 @@ window.Store = (function () {
           read: p.read || 4,
           number: p.number || 0,
           image: p.image || "",
-          imageAlt: p.title,
+          imageAlt: p.imageAlt || p.title,
+          gallery: p.gallery || [], video: p.video || "", audio: p.audio || "", coauthors: p.coauthors || [],
           isUserPost: true,
           fromServer: true,
         };
@@ -1066,8 +1071,10 @@ window.Store = (function () {
     var payload = {
       token: token,
       requestId: requestId,
+      originalId: post.remoteId || (/^s_/.test(post.id) ? post.id : ""),
       authorKey: authorKey(),
       authorName: user.name,
+      coauthors: post.coauthors || [],
       authorRole: user.role || "",
       authorRegion: user.region || "",
       title: post.title,
@@ -1133,6 +1140,18 @@ window.Store = (function () {
             reviewedAt: found.reviewedAt || null,
             date: found.status === "published" ? found.date : p.date,
           });
+        });
+        var user = currentUser();
+        if (user) mine.forEach(function (remote) {
+          var exists = data.posts.some(function (local) {
+            return local.id === remote.id || local.remoteId === remote.id ||
+              (local.requestId && remote.requestId && local.requestId === remote.requestId);
+          });
+          if (exists) return;
+          data.posts.push(Object.assign({}, remote, {
+            id: remote.id, remoteId: remote.id, authorId: user.id,
+            body: Array.isArray(remote.body) ? remote.body : String(remote.body || "").split(/\n{2,}/).filter(Boolean),
+          }));
         });
         write(data);
         return true;
@@ -1344,10 +1363,12 @@ window.Store = (function () {
     return withToken("school-module-complete", { moduleId: moduleId || "" });
   }
   function schoolModules(cohortId) { return withToken("school-modules", { cohortId: cohortId || "" }); }
-  function schoolModuleAdd(cohortId, title, body, checklist, assignmentId) {
+  function schoolModuleAdd(cohortId, title, body, checklist, assignmentId, media) {
+    media = media || {};
     return withToken("school-module-add", {
       cohortId: cohortId || "", title: title || "", body: body || "",
       checklist: checklist || "", assignmentId: assignmentId || "",
+      videoUrl: media.videoUrl || "", slidesUrl: media.slidesUrl || "",
     });
   }
   function schoolModuleSet(id, fields) {
@@ -1357,6 +1378,8 @@ window.Store = (function () {
     if ("checklist" in fields) payload.checklist = fields.checklist;
     if ("body" in fields) payload.body = fields.body;
     if ("assignmentId" in fields) payload.assignmentId = fields.assignmentId;
+    if ("videoUrl" in fields) payload.videoUrl = fields.videoUrl;
+    if ("slidesUrl" in fields) payload.slidesUrl = fields.slidesUrl;
     return withToken("school-module-set", payload);
   }
   function schoolModuleDelete(id) { return withToken("school-module-delete", { id: id }); }
@@ -1630,12 +1653,12 @@ window.Store = (function () {
   function siteSave(payload) {
     var token = readToken();
     if (!token) return Promise.reject(new Error("Войдите в аккаунт."));
-    return api("site-save", {
-      token: token,
-      maintenance: !!payload.maintenance,
-      noticeOn: !!payload.noticeOn,
-      notice: payload.notice || "",
-    }).then(function (res) {
+    var data = { token: token, maintenance: !!payload.maintenance,
+      noticeOn: !!payload.noticeOn, notice: payload.notice || "" };
+    ["noticeUrl", "noticeLinkText", "headerLabel", "headerUrl"].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(payload, key)) data[key] = payload[key];
+    });
+    return api("site-save", data).then(function (res) {
       if (res && res.ok) return res.site;
       throw new Error((res && res.error) || "Не сохранилось.");
     });

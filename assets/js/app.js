@@ -672,7 +672,7 @@
     host.innerHTML =
       '<div class="topbar"><div class="wrap topbar__in">' +
       '<div class="topbar__left">' +
-      '<a class="badge-live" href="/join">Набор авторов открыт</a>' +
+      '<a class="badge-live" data-header-badge href="/join">Набор авторов открыт</a>' +
       "<span>" + dateLine + "</span>" +
       "</div>" +
       '<div class="topbar__right">' +
@@ -856,11 +856,18 @@
       var user = Store.currentUser();
       var isAdmin = user && (user.access === "Директор" || user.access === "Администрация");
 
+      var headerBadge = $("[data-header-badge]");
+      var safeSiteLink = function (url) { return /^(?:\/(?!\/)[^\s"'<>\\]*|https?:\/\/[^\s"'<>]+)$/i.test(url || ""); };
+      if (headerBadge && typeof site.headerLabel === "string") {
+        headerBadge.textContent = site.headerLabel;
+        headerBadge.hidden = !site.headerLabel;
+        headerBadge.setAttribute("href", safeSiteLink(site.headerUrl) ? site.headerUrl : "/join");
+      }
       if (site.noticeOn && site.notice) {
         var bar = document.createElement("div");
         bar.className = "site-notice";
         bar.innerHTML = '<div class="wrap site-notice__inner"><span>' + esc(site.notice) +
-          "</span></div>";
+          "</span>" + (safeSiteLink(site.noticeUrl) ? ' <a href="' + esc(site.noticeUrl) + '">' + esc(site.noticeLinkText || "Подробнее") + '</a>' : '') + "</div>";
         var mainEl = document.getElementById("main");
         if (mainEl && mainEl.parentNode) mainEl.parentNode.insertBefore(bar, mainEl);
       }
@@ -2920,7 +2927,7 @@
               (rows.length
                 ? rows.map(function (e) {
                     return '<div class="pulse-audit__row"><span>' + esc(fmtWhen(e.at)) + " · " + esc(e.who) +
-                      "</span><b>" + esc(e.action) + (e.details ? " — " + esc(e.details) : "") + "</b></div>";
+                      "</span><b>" + esc(auditActionLabel(e.action)) + (e.details ? " — " + esc(e.details) : "") + "</b></div>";
                   }).join("")
                 : '<p class="form__note">В этой категории действий пока нет.</p>');
             $$("[data-audit-chip]", auditEl).forEach(function (b) {
@@ -3077,6 +3084,10 @@
         '<div class="field"><label for="site-notice">Текст объявления</label>' +
         '<input id="site-notice" data-site-notice type="text" maxlength="240" ' +
         'placeholder="Например: набор авторов открыт до 1 декабря"></div>' +
+        '<div class="field"><label for="site-notice-url">Ссылка объявления (необязательно)</label><input id="site-notice-url" data-site-notice-url maxlength="400" placeholder="/school или https://…"></div>' +
+        '<div class="field"><label for="site-notice-link-text">Текст ссылки объявления</label><input id="site-notice-link-text" data-site-notice-link-text maxlength="60" placeholder="Подробнее"></div>' +
+        '<div class="field"><label for="site-header-label">Надпись в верхней полосе сайта</label><input id="site-header-label" data-site-header-label maxlength="80" placeholder="Пустое поле скроет надпись"></div>' +
+        '<div class="field"><label for="site-header-url">Ссылка верхней надписи</label><input id="site-header-url" data-site-header-url maxlength="400" placeholder="/join"></div>' +
         '<div class="row" style="gap:10px;flex-wrap:wrap">' +
         '<button class="btn btn--accent btn--sm" type="button" data-site-save>Сохранить</button>' +
         '<span class="form__note" data-site-status></span></div>' +
@@ -3115,6 +3126,10 @@
       var maint = $("[data-site-maint]", section);
       var noticeOn = $("[data-site-notice-on]", section);
       var notice = $("[data-site-notice]", section);
+      var noticeUrl = $("[data-site-notice-url]", section);
+      var noticeLinkText = $("[data-site-notice-link-text]", section);
+      var headerLabel = $("[data-site-header-label]", section);
+      var headerUrl = $("[data-site-header-url]", section);
       var status = $("[data-site-status]", section);
 
       function fill(site) {
@@ -3122,6 +3137,10 @@
         maint.checked = !!site.maintenance;
         noticeOn.checked = !!site.noticeOn;
         notice.value = site.notice || "";
+        noticeUrl.value = site.noticeUrl || "";
+        noticeLinkText.value = site.noticeLinkText || "";
+        headerLabel.value = typeof site.headerLabel === "string" ? site.headerLabel : "Набор авторов открыт";
+        headerUrl.value = site.headerUrl || "/join";
         status.textContent = site.updatedAt
           ? "Последнее изменение: " + fmtDate(site.updatedAt) +
             (site.updatedBy ? " · " + site.updatedBy : "")
@@ -3140,6 +3159,8 @@
           maintenance: maint.checked,
           noticeOn: noticeOn.checked,
           notice: notice.value.trim(),
+          noticeUrl: noticeUrl.value.trim(), noticeLinkText: noticeLinkText.value.trim(),
+          headerLabel: headerLabel.value.trim(), headerUrl: headerUrl.value.trim(),
         }).then(function (site) {
           fill(site);
           status.textContent = "Сохранено. Обновите страницу, чтобы увидеть.";
@@ -3574,7 +3595,7 @@
               : c.status === "expired" ? "срок истёк"
                 : c.status === "revoked" || c.status === "annulled" ? "отозвана" : "возвращена";
           if (c.validUntil && (c.status === "issued" || c.status === "expired")) label += " · до " + fmtDate(c.validUntil);
-          rows.push('<div class="pcard__line"><span>Пресс-карта</span><small>' + esc(label) + "</small><span></span></div>");
+          rows.push('<div class="pcard__line"><span>Пресс-карта' + (c.motivation ? '<br><small>Мотивация: ' + esc(c.motivation) + '</small>' : '') + '</span><small>' + esc(label) + "</small><span></span></div>");
         });
 
         (d.portfolio || []).forEach(function (item) {
@@ -3743,10 +3764,11 @@
             : '<p class="form__note">Материалов нет.</p>') + "</div>" +
 
           '<div class="pcard__section"><span class="kicker">Написать участнику</span>' +
-          '<p class="form__note">Письмо уходит с официального адреса редакции и сохраняется в кабинете участника. Выберите шаблон — текст встанет в поле, поправьте и отправьте.</p>' +
+          '<p class="form__note">Сообщение сохраняется в кабинете участника; письмо отправляется при доступной почте. Выберите шаблон, поправьте текст и отправьте.</p>' +
           '<div class="pcard__compose"><div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
           '<select data-msg-tpl aria-label="Шаблон письма" style="max-width:320px">' +
           '<option value="">— выбрать шаблон —</option></select>' +
+          (Store.can(user, "people.edit") ? '<button class="btn btn--ghost btn--sm" type="button" data-invite-interview>Пригласить на собеседование</button>' : '') +
           "</div>" +
           '<textarea rows="4" data-msg-text ' +
           'placeholder="Текст письма. Уйдёт письмом и появится в кабинете участника"></textarea>' +
@@ -3914,6 +3936,18 @@
           });
         });
 
+        var inviteInterview = $("[data-invite-interview]", cardEl);
+        if (inviteInterview) inviteInterview.addEventListener("click", function () {
+          var field = $("[data-msg-text]", cardEl);
+          var note = $("[data-msg-note]", cardEl);
+          if (field && field.value.trim() && !window.confirm("Заменить текст сообщения заготовкой приглашения?")) return;
+          if (field) {
+            field.value = "Здравствуйте, " + u.name + "! Приглашаем вас на собеседование с редакцией. Пожалуйста, напишите через поддержку, когда вам удобно. Мы согласуем время и способ связи.";
+            field.focus();
+          }
+          if (note) note.textContent = "Приглашение ещё не отправлено. Проверьте текст и нажмите «Отправить».";
+        });
+
         var tplSel = $("[data-msg-tpl]", cardEl);
         if (tplSel && Store.mailTemplates) {
           Store.mailTemplates().then(function (res) {
@@ -4065,9 +4099,10 @@
             sendBtn.disabled = true;
             Store.userMessage(u.id, text).then(function (msg) {
               sendBtn.disabled = false;
-              note.textContent = msg.mailed ? "Отправлено письмом на " + u.email + "."
-                : "Сохранено в кабинете: почта не настроена, письмо не ушло.";
-              openCard(u.id);
+              note.textContent = msg.mailed
+                ? "Сохранено в кабинете. Письмо принято почтовым сервером; доставка не подтверждена." + (msg.mailStatusRecorded === false ? " Статус отправки не удалось сохранить в истории." : "")
+                : "Сохранено в кабинете. Письмо не отправлено; проверьте настройки почты.";
+              field.value = "";
             }, function (err) {
               sendBtn.disabled = false;
               note.textContent = (err && err.message) || "Не отправилось.";
@@ -4363,7 +4398,7 @@
           auditEl.innerHTML = rows
             .map(function (e) {
               return '<div class="diag__row"><span>' + esc(fmtWhen(e.at)) + " · " + esc(e.who) +
-                "</span><b>" + esc(e.action) + (e.details ? " — " + esc(e.details) : "") + "</b></div>";
+                "</span><b>" + esc(auditActionLabel(e.action)) + (e.details ? " — " + esc(e.details) : "") + "</b></div>";
             })
             .join("");
         });
@@ -5633,6 +5668,11 @@
             '<div class="field" style="margin-top:8px"><label>Материал модуля: теория и пример разбора</label>' +
             '<textarea data-sch-m-body rows="7" maxlength="8000" placeholder="Коротко и по делу: что делать, как и почему. Можно пример разбора предыдущей работы.">' +
             esc(mod ? mod.body : "") + "</textarea></div>" +
+            '<div class="field" style="margin-top:8px"><label>Ссылка на видео урока</label>' +
+            '<input type="url" data-sch-m-video maxlength="400" placeholder="https://…" value="' + esc(mod ? mod.videoUrl || "" : "") + '"></div>' +
+            '<div class="field" style="margin-top:8px"><label>Ссылка на презентацию или материалы</label>' +
+            '<input type="url" data-sch-m-slides maxlength="400" placeholder="https://…" value="' + esc(mod ? mod.slidesUrl || "" : "") + '">' +
+            '<p class="form__note">Ссылки видны участникам набора. Для файлов используйте доступные им ссылки.</p></div>' +
             '<div class="row" style="gap:8px;margin-top:8px">' +
             '<button class="btn btn--accent btn--sm" type="button" data-sch-m-save>' + (mod ? "Сохранить" : "Добавить модуль") + "</button>" +
             '<button class="btn btn--ghost btn--sm" type="button" data-sch-m-cancel>Отмена</button>' +
@@ -5649,13 +5689,17 @@
             var body = ($("[data-sch-m-body]", editorHost).value || "").trim();
             var checklist = ($("[data-sch-m-checklist]", editorHost).value || "").trim();
             var assignmentId = ($("[data-sch-m-assignment]", editorHost).value || "").trim();
+            var videoUrl = ($("[data-sch-m-video]", editorHost).value || "").trim();
+            var slidesUrl = ($("[data-sch-m-slides]", editorHost).value || "").trim();
+            var validResource = function (url) { return !url || /^https?:\/\/[^\s"'<>]+$/i.test(url) || /^\/api\/index\.php\?action=media&id=[A-Za-z0-9_.-]+$/.test(url); };
+            if (!validResource(videoUrl) || !validResource(slidesUrl)) { if (note) note.textContent = "Укажите корректные ссылки http:// или https://."; return; }
             if (title.length < 4) { if (note) note.textContent = "Название — минимум 4 символа."; return; }
             if (body.length < 20) { if (note) note.textContent = "Материал модуля — минимум 20 символов."; return; }
             btn.disabled = true;
             if (note) note.textContent = "Сохраняем…";
             var call = editingId
-              ? Store.schoolModuleSet(editingId, { title: title, body: body, checklist: checklist, assignmentId: assignmentId })
-              : Store.schoolModuleAdd(currentId, title, body, checklist, assignmentId);
+              ? Store.schoolModuleSet(editingId, { title: title, body: body, checklist: checklist, assignmentId: assignmentId, videoUrl: videoUrl, slidesUrl: slidesUrl })
+              : Store.schoolModuleAdd(currentId, title, body, checklist, assignmentId, { videoUrl: videoUrl, slidesUrl: slidesUrl });
             call.then(function () {
               editorOpen = false;
               editingId = "";
@@ -6291,11 +6335,23 @@
         '<div class="sec-head"><div class="sec-head__left"><span class="kicker">Поддержка</span>' +
         "<h2>Обращения авторов</h2>" +
         '<p class="sec-head__text">Ответ отправляется через почтовый сервер, если почта настроена. ' +
-        "Если сервер не подтвердил отправку, ответ сохраняется здесь — его можно переслать вручную.</p></div></div>" +
+        "Если сервер не подтвердил отправку, ответ сохраняется здесь — его можно переслать вручную.</p>" +
+        '<button class="btn btn--ghost btn--sm" type="button" data-support-fullscreen aria-pressed="false">Развернуть на весь экран</button></div></div>' +
         '<div data-support-admin-list><p class="form__note">Загружаем…</p></div>';
       host.appendChild(section);
 
       var listEl = $("[data-support-admin-list]", section);
+      var fullscreen = $("[data-support-fullscreen]", section);
+      function setExpanded(active) {
+        section.classList.toggle("support-workspace--expanded", active);
+        document.body.classList.toggle("support-workspace-open", active);
+        fullscreen.textContent = active ? "Закрыть полный экран" : "Развернуть на весь экран";
+        fullscreen.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      fullscreen.addEventListener("click", function () { setExpanded(!section.classList.contains("support-workspace--expanded")); });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && section.classList.contains("support-workspace--expanded")) { setExpanded(false); fullscreen.focus(); }
+      });
 
       function draw(items) {
         if (!items.length) {
@@ -6311,8 +6367,8 @@
             esc(t.id.replace("sp_", "").toUpperCase()) + (t.mailed ? " · уведомление принято почтовым сервером" : "") +
             "</div><p>" + esc(t.message) + "</p>" +
             '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
-            '<input class="confirm-input" style="flex:1;min-width:220px" type="text" ' +
-            'placeholder="Ответ автору" data-sp-answer="' + esc(t.id) + '">' +
+            '<textarea class="support-workspace__answer" rows="4" ' +
+            'placeholder="Ответ автору" aria-label="Ответ автору" data-sp-answer="' + esc(t.id) + '"></textarea>' +
             '<button class="btn btn--accent btn--sm" type="button" data-sp-close="' + esc(t.id) +
             '">Ответить и закрыть</button></div></div>';
         }).join("") + "</div>";
@@ -6595,6 +6651,7 @@
           "Материалов в заявке: " + (card.posts || []).length +
           " · " + esc(fmtDate(card.createdAt)) + "</div>" +
           '<p class="admin-review__excerpt">' + esc(posts) + "</p>" +
+          (card.motivation ? '<p class="admin-review__excerpt"><b>Мотивация:</b> ' + esc(card.motivation) + '</p>' : '') +
           deliveryHtml(card) +
           (card.note ? '<p class="admin-review__excerpt">Основание: ' + esc(card.note) + "</p>" : "") +
           (card.status === "pending" && hasCap("cards.issue")
@@ -7214,6 +7271,17 @@
 
   /* 9. Страница материала ================================================== */
 
+  /* Только прямой видеофайл или безопасная ссылка, без стороннего iframe. */
+  function articleVideo(url) {
+    var value = String(url || "");
+    var local = /^\/api\/index\.php\?action=media&id=[A-Za-z0-9_.-]+$/.test(value);
+    var http = /^https?:\/\/[^\s"'<>]+$/i.test(value);
+    if (!local && !http) return "";
+    if (local || /\.(mp4|webm|mov)(?:[?#]|$)/i.test(value))
+      return '<video controls preload="metadata" playsinline src="' + esc(value) + '"></video>';
+    return '<a class="link-accent" target="_blank" rel="noopener noreferrer" href="' + esc(value) + '">Открыть видео на другом сайте ↗</a>';
+  }
+
   function initArticle() {
     var host = $("[data-article]");
     if (!host) return;
@@ -7231,6 +7299,7 @@
           title: own.title,
           excerpt: own.excerpt,
           body: own.body,
+          coauthors: own.coauthors || [],
           topic: own.topic,
           format: own.format,
           region: own.region,
@@ -7251,7 +7320,8 @@
     }
     var isMine =
       a && a.isUserPost && user && id.indexOf("u:") === 0 &&
-      Store.getPost(id.slice(2)) && Store.getPost(id.slice(2)).authorId === user.id;
+      Store.getPost(id.slice(2)) && Store.getPost(id.slice(2)).authorId === user.id &&
+      (Store.getPost(id.slice(2)).status === "draft" || Store.getPost(id.slice(2)).status === "rejected");
 
     if (!a) {
       host.innerHTML =
@@ -7329,6 +7399,7 @@
       '<div class="author"><span class="author__ava">' + esc(au.initials) + "</span>" +
       '<div><div class="author__name">' + esc(au.name) + "</div>" +
       '<div class="author__role">' + esc(au.role) + "</div></div></div>" +
+      (a.coauthors && a.coauthors.length ? '<div class="article-coauthors">Соавторы: ' + esc(a.coauthors.join(', ')) + '</div>' : '') +
       '<div class="meta"><span>' + fmtDate(a.date) + "</span>" +
       '<span class="meta__dot"></span><span>' + (a.read || 4) + " мин чтения</span>" +
       '<span class="meta__dot"></span><a href="' + regionUrl(a.region) + '" style="color:inherit">' +
@@ -7339,7 +7410,7 @@
         : "") +
       "</div>" +
       (a.image
-        ? '<img class="article-cover" src="' + a.image + '" alt="' + esc(a.imageAlt || a.title) + '">' +
+        ? '<img class="article-cover" src="' + esc(a.image) + '" alt="' + esc(a.imageAlt || a.title) + '">' +
           '<div class="article-cover-caption"><span>' + esc(a.imageAlt || "Иллюстрация к материалу") +
           "</span><span>" + esc(regionName(a.region)) + "</span></div>"
         : "") +
@@ -7352,7 +7423,7 @@
         : "") +
       (a.video
         ? '<div class="article-video"><span class="kicker">Видео</span>' +
-          '<video controls preload="metadata" playsinline src="' + esc(a.video) + '"></video></div>'
+          articleVideo(a.video) + '</div>'
         : "") +
       (a.gallery && a.gallery.length
         ? '<div class="article-gallery"><span class="kicker">Альбом · ' + a.gallery.length + ' ' +
@@ -8073,6 +8144,10 @@
     var fromRegistration = !!param("confirm");
 
     function draw(verified) {
+      if (verified && !fromRegistration) {
+        host.innerHTML = "";
+        return;
+      }
       if (verified) {
         host.innerHTML =
           '<div class="panel" style="padding:22px">' +
@@ -8135,6 +8210,8 @@
             checkBtn.disabled = false;
             var fresh = Store.currentUser();
             if (fresh) user = fresh;
+            var role = $(".profile-id__role");
+            if (role && !$(".profile-id__email")) role.insertAdjacentHTML("afterend", '<p class="profile-id__email">✓ Почта подтверждена · ' + esc(user.email) + '</p>');
             draw(true);
           }, function (err) {
             checkBtn.disabled = false;
@@ -8823,7 +8900,7 @@
 
   /* Кабинет: блок медиашколы в обзоре. */
   function mountSchoolApp() {
-    var host = $('[data-cab-panel="overview"] [data-school-host]');
+    var host = $('[data-cab-panel="school"] [data-school-host]');
     if (host) mountSchoolBlock(host);
   }
 
@@ -9205,6 +9282,9 @@
               return '<details class="school-tasks-item school-studio__lesson-card" data-school-item="module" data-school-id="' + esc(m.id) + '" style="margin-top:8px"' + (i === 0 ? " open" : "") + ">" +
                 "<summary>" + esc(m.title) + (completed ? " · пройдено ✓" : "") + (a ? " · к заданию «" + esc(a.title) + "»" : "") + "</summary>" +
                 '<p style="white-space:pre-wrap">' + esc(m.body) + "</p>" +
+                (m.videoUrl && articleVideo(m.videoUrl) ? '<div class="school-lesson__media"><b>Видео урока</b>' + articleVideo(m.videoUrl) + '</div>' : '') +
+                (m.slidesUrl && (/^https?:\/\/[^\s"'<>]+$/i.test(m.slidesUrl) || /^\/api\/index\.php\?action=media&id=[A-Za-z0-9_.-]+$/.test(m.slidesUrl))
+                  ? '<p><a class="link-accent" href="' + esc(m.slidesUrl) + '" target="_blank" rel="noopener noreferrer">Открыть презентацию или материалы ↗</a></p>' : '') +
                 (m.checklist ? '<p class="form__note"><b>Чек-лист:</b> ' + esc(m.checklist) + "</p>" : "") +
                 '<div class="school-lesson__footer"><span data-module-status="' + esc(m.id) + '" role="status">' +
                 (completed ? "Урок пройден" : "Материал ещё не отмечен как пройденный") + "</span>" +
@@ -9637,6 +9717,26 @@
     mountSchoolBlock(host);
   }
 
+  /* Журнал хранит исходные коды, но в интерфейсе показывает понятные действия. */
+  function auditActionLabel(action) {
+    var labels = {
+      "review": "Решение по материалу", "points": "Изменение баллов", "point": "Изменение баллов",
+      "card-review": "Решение по пресс-карте", "card-grant": "Выдача пресс-карты",
+      "card-print": "Печать пресс-карты редакцией", "card-act-print": "Печать акта передачи",
+      "card-dispatch": "Отправка пресс-карты", "card-handover": "Вручение пресс-карты",
+      "card-revoke": "Отзыв пресс-карты", "card-extend": "Продление пресс-карты",
+      "consent-review": "Проверка согласия", "consent-decide": "Решение по согласию",
+      "editorial-create": "Создание редакции", "editorial-review": "Проверка редакции",
+      "portfolio-review": "Проверка портфолио", "post-delete": "Удаление материала",
+      "remove": "Удаление материала", "site-save": "Изменение сайта", "founders-save": "Изменение команды сайта",
+      "authors-show": "Изменение списка авторов", "user-update": "Изменение профиля", "user-access": "Изменение доступа",
+      "person-note": "Заметка об участнике", "person-status": "Изменение статуса участника",
+      "backup": "Резервная копия", "mail-save": "Настройки почты", "mail-setup": "Настройки почты",
+      "change-password": "Смена пароля", "setpass": "Смена пароля редакции", "claim-director": "Назначение директора"
+    };
+    return labels[action] || action || "Действие";
+  }
+
   function initProfile() {
     var host = $("[data-profile]");
     if (!host) return;
@@ -9758,9 +9858,7 @@
         var st = STATUS[p.status] || STATUS.draft;
         var action = "";
         if (p.status === "draft" || p.status === "rejected") {
-          action =
-            '<button class="btn btn--sm btn--accent" type="button" data-submit="' + p.id + '">' +
-            "Отправить на проверку</button>";
+          action = '<a class="btn btn--sm btn--accent" href="/write?id=' + encodeURIComponent(p.id) + '">Открыть и отправить</a>';
         } else if (p.status === "pending") {
           action = '<span class="post-row__wait">Ждёт редактора</span>';
         } else {
@@ -9782,8 +9880,8 @@
           '<div class="post-row__actions">' + action +
           (p.status === "published"
             ? '<a class="btn btn--sm btn--ghost" href="/support">Снять с публикации</a>'
-            : '<a class="btn btn--sm btn--ghost" href="/write?id=' + p.id + '">Изменить</a>' +
-              '<button class="btn btn--sm btn--ghost" type="button" data-delete="' + p.id + '">Удалить</button>') +
+            : p.status === "pending" ? '<a class="btn btn--sm btn--ghost" href="/support">Связаться с редакцией</a>'
+            : '<button class="btn btn--sm btn--ghost" type="button" data-delete="' + p.id + '">Удалить</button>') +
           '<span class="form__note" data-delete-note="' + p.id + '"></span>' +
           "</div></div>"
         );
@@ -9799,6 +9897,7 @@
         ["card", "Пресс-карта", ICONS.card],
         ["documents", "Документы", ICONS.doc],
         ["progress", "Баллы и портфолио", ICONS.star],
+        ["school", "Медиашкола", ICONS.school],
         ["team", "Редакция и задачи", ICONS.users],
         ["settings", "Профиль и безопасность", ICONS.settings],
       ];
@@ -9814,21 +9913,11 @@
             "чтобы редакция могла опубликовать материал с вашим именем.",
           action: '<button class="btn btn--sm btn--accent" type="button" data-cab-go="overview">К документам</button>',
         };
-      } else if (published.length < 5) {
-        nextStep = {
-          tone: "go",
-          title: "До пресс-карты осталось " + (5 - published.length) + " " +
-            plural(5 - published.length, ["публикация", "публикации", "публикаций"]),
-          text: "Считаются только опубликованные материалы: черновики и проверка в зачёт не идут.",
-          action: '<a class="btn btn--sm btn--accent" href="/write">Написать материал</a>' +
-            '<button class="btn btn--sm btn--ghost" type="button" data-cab-go="card">Условия карты</button>',
-        };
       } else {
         nextStep = {
-          tone: "ready",
-          title: "Можно подавать заявку на пресс-карту",
-          text: "Опубликовано материалов: " + published.length + ". Заявление рассматривает редакция.",
-          action: '<button class="btn btn--sm btn--accent" type="button" data-cab-go="card">Открыть раздел карты</button>',
+          tone: "go", title: "Проверяем статус пресс-карты…",
+          text: "Данные о карте загружаются с сервера.",
+          action: '<button class="btn btn--sm btn--ghost" type="button" data-cab-go="card">Открыть пресс-карту</button>',
         };
       }
 
@@ -9850,6 +9939,7 @@
         '<p class="profile-id__role"><span class="status-badge">' + esc(user.access || "Пользователь") +
         "</span>" + esc(user.role) +
         (user.region ? " · " + esc(regionName(user.region)) : "") + "</p>" +
+        (user.emailVerified ? '<p class="profile-id__email">✓ Почта подтверждена · ' + esc(user.email) + '</p>' : '') +
         '<p class="profile-id__since">На проекте с ' + fmtDate(user.createdAt) +
         " · сборка " + esc((SC && SC.build) || "—") + "</p></div>" +
         "</div>" +
@@ -9879,7 +9969,7 @@
           ? '<div class="welcome"><b>Аккаунт создан.</b> Сначала загрузите оба согласия: на обработку данных и на распространение. ' +
             "После пяти опубликованных материалов можно подать заявку на пресс-карту.</div>"
           : "") +
-        '<div class="next-step next-step--' + nextStep.tone + '">' +
+        '<div class="next-step next-step--' + nextStep.tone + '" data-overview-next>' +
         '<div class="next-step__text"><span class="kicker">Следующий шаг</span>' +
         "<h2>" + esc(nextStep.title) + "</h2><p>" + esc(nextStep.text) + "</p></div>" +
         '<div class="next-step__actions">' + nextStep.action + "</div></div>" +
@@ -9890,26 +9980,31 @@
         "<b>" + pending.length + "</b><span>на проверке</span></button>" +
         '<button class="cab-kpi__item" type="button" data-cab-go="posts">' +
         "<b>" + drafts.length + "</b><span>черновиков</span></button>" +
-        '<button class="cab-kpi__item" type="button" data-cab-go="card">' +
-        "<b>" + Math.min(published.length, 5) + " из 5</b><span>к пресс-карте</span></button>" +
+        '<button class="cab-kpi__item" type="button" data-cab-go="card" data-overview-card-kpi>' +
+        "<b>—</b><span>статус пресс-карты</span></button>" +
         "</div>" +
-        '<div class="cab-head"><span class="kicker">Документы</span>' +
+        '<div class="cab-activity"><div><span class="kicker">Ваши материалы</span><h2>Работа в цифрах</h2>' +
+        '<p>Статусы ваших материалов — без учёта чужих публикаций.</p></div>' +
+        [["Опубликовано", published.length], ["На проверке", pending.length], ["Черновики", drafts.length], ["На доработке", rejected.length]].map(function (item) {
+          var width = mine.length ? Math.round(item[1] / mine.length * 100) : 0;
+          return '<div class="cab-activity__row"><span>' + item[0] + '</span><div class="cab-activity__track" aria-hidden="true"><i style="width:' + width + '%"></i></div><b>' + item[1] + '</b></div>';
+        }).join("") + '</div>' +
+        (!canWrite ? '<div class="cab-head"><span class="kicker">Документы</span>' +
         "<h2>Согласия на данные</h2>" +
         "<p>Без обоих документов редакция не может публиковать материалы с именем автора.</p></div>" +
-        '<div class="cab-consents">' +
-        consentBlockHtml(consentStatus, consent) +
-        consentBlockHtml(distributionStatus, distribution, "distribution") +
-        "</div>" +
-        '<div data-school-host style="margin-top:18px"></div>' +
-        '<div class="cab-cols">' + teamBlock +
-        "</div></section>" +
+        '<div class="cab-consents">' + consentBlockHtml(consentStatus, consent) +
+        consentBlockHtml(distributionStatus, distribution, "distribution") + "</div>" : "") +
+        "</section>" +
 
         /* ---- Банк документов и годовое соглашение ----------------------- */
         '<section class="cab-panel" data-cab-panel="documents" role="tabpanel" aria-label="Документы" hidden>' +
         '<div class="cab-head"><span class="kicker">Личный архив</span><h2>Документы и годовое соглашение</h2>' +
         '<p>Выданные PDF, личные вложения, запросы редакции и статус срока участия. ' +
         'Скачать и открыть можно только документы своего аккаунта.</p></div>' +
-        '<div data-documents-cabinet><p class="form__note">Загружаем защищённый банк…</p></div></section>' +
+        '<div data-documents-cabinet><p class="form__note">Загружаем защищённый банк…</p></div>' +
+        (canWrite ? '<div class="cab-head"><span class="kicker">Согласия</span><h2>Согласия на данные</h2></div><div class="cab-consents">' +
+          consentBlockHtml(consentStatus, consent) + consentBlockHtml(distributionStatus, distribution, "distribution") + '</div>' : '') +
+        '</section>' +
 
         /* ---- Материалы -------------------------------------------------- */
         '<section class="cab-panel" data-cab-panel="posts" role="tabpanel" aria-label="Мои материалы" hidden>' +
@@ -9956,10 +10051,15 @@
         '<section class="cab-panel" data-cab-panel="progress" role="tabpanel" aria-label="Баллы и портфолио" hidden>' +
         pointsBlock + portfolioBlock + "</section>" +
 
+        /* ---- Медиашкола -------------------------------------------------- */
+        '<section class="cab-panel" data-cab-panel="school" role="tabpanel" aria-label="Медиашкола" hidden>' +
+        '<div data-school-host></div></section>' +
+
         /* ---- Редакция и задачи ------------------------------------------ */
         '<section class="cab-panel" data-cab-panel="team" role="tabpanel" aria-label="Редакция и задачи" hidden>' +
         '<div class="cab-head"><span class="kicker">Команда</span><h2>Редакция, вакансии и задачи</h2>' +
         "<p>Своя редакция, заявления в штат и поручения от редакции проекта.</p></div>" +
+        '<div class="cab-cols">' + teamBlock + '</div>' +
         '<div data-my-editorial></div>' +
         '<div class="cab-head" style="margin-top:22px"><span class="kicker">Письма редакции</span>' +
         "<h2>Что вам написали</h2>" +
@@ -10488,9 +10588,41 @@
     function mountProfileCard() {
       var box = $("[data-profile-card]", host);
       if (!box || !Store.apiCardStatus) return;
+      function consentsApproved() {
+        return (Store.consent() || {}).status === "approved" && (Store.consent("distribution") || {}).status === "approved";
+      }
       function draw(status) {
         var current = status.current || null;
         var st = current ? current.status : "none";
+        var next = $("[data-overview-next]", host);
+        var kpi = $("[data-overview-card-kpi]", host);
+        if (kpi) {
+          var kpiLabel = st === "issued" ? "Действует" : st === "pending" ? "На проверке" :
+            st === "expired" ? "Истекла" : st === "revoked" ? "Отозвана" : st === "rejected" ? "Возвращена" : "Нет карты";
+          kpi.innerHTML = "<b>" + esc(kpiLabel) + "</b><span>пресс-карта</span>";
+        }
+        if (next && consentsApproved()) {
+          var title = "", text = "", action = '<button class="btn btn--sm btn--accent" type="button" data-cab-go="card">Открыть пресс-карту</button>';
+          var remaining = Math.max(0, (Number(status.minPosts) || 5) - (Number(status.published) || 0));
+          if (st === "issued") {
+            title = "Ваша пресс-карта действует";
+            text = "Номер и срок действия доступны в разделе «Пресс-карта».";
+          } else if (st === "pending") {
+            title = "Заявка на пресс-карту рассматривается";
+            text = "Редакция сообщит о решении в разделе карты.";
+          } else if (!status.canApply) {
+            title = "Проверьте статус пресс-карты";
+            text = "Подробности доступны в разделе карты.";
+          } else if (status.byRole || remaining === 0) {
+            title = "Можно подать заявку на пресс-карту";
+            text = "Условия и форма заявки — в разделе карты. Решение принимает редакция.";
+          } else {
+            title = "До подачи заявки осталось " + remaining + " " + plural(remaining, ["публикация", "публикации", "публикаций"]);
+            text = "Учитываются только опубликованные материалы; заявку рассматривает редакция.";
+            action = '<a class="btn btn--sm btn--accent" href="/write">Написать материал</a>' + action;
+          }
+          next.innerHTML = '<div class="next-step__text"><span class="kicker">Следующий шаг</span><h2>' + esc(title) + '</h2><p>' + esc(text) + '</p></div><div class="next-step__actions">' + action + '</div>';
+        }
         var published = Number(status.published) || 0;
         var need = Number(status.minPosts) || 5;
         var percent = Math.min(100, Math.round((published / need) * 100));
@@ -10620,10 +10752,10 @@
         box.innerHTML =
           '<div class="pcard pcard--' + esc(st) + '" data-reveal>' + head +
           '<div class="pcard-layout">' +
-          '<div class="pcard-layout__visual">' + visual + stepsHtml + "</div>" +
+          '<div class="pcard-layout__visual">' + visual + (st === "issued" ? "" : stepsHtml) + "</div>" +
           '<div class="pcard-layout__info">' + dataRows + body +
           '<div class="pcard__actions">' + verifyLink +
-          '<a class="btn btn--ghost btn--sm" href="#card-application">Заявка и статус</a>' +
+          (st === "issued" ? "" : '<a class="btn btn--ghost btn--sm" href="#card-application">Заявка и статус</a>') +
           '<a class="btn btn--ghost btn--sm" href="/support">Спросить о карте</a></div>' +
           actNote +
           "</div></div>" +
@@ -10635,7 +10767,7 @@
           "зарегистрированного СМИ и не даёт права требовать доступ на закрытые события.</p></details>" +
           "<details><summary>Как проверяют карту</summary>" +
           "<p>На странице /verify по номеру и коду с оборота: любой человек видит статус карты — " +
-          "действует, просрочена или отозвана. Данные владельца при проверке не показываются.</p></details>" +
+          "действует, просрочена или отозвана; также отображаются имя и регион владельца.</p></details>" +
           "<details><summary>Сколько действует и как продлить</summary>" +
           "<p>Карта действует двенадцать месяцев. Продление решает редакция: напишите в поддержку " +
           "за пару недель до конца срока.</p></details>" +
@@ -10645,6 +10777,8 @@
           "</div></div>";
       }
       function failNote(text) {
+        var next = $("[data-overview-next]", host);
+        if (next && consentsApproved()) next.innerHTML = '<div class="next-step__text"><span class="kicker">Пресс-карта</span><h2>Не удалось загрузить статус</h2><p>Проверьте соединение и откройте раздел карты.</p></div><div class="next-step__actions"><button class="btn btn--sm btn--ghost" type="button" data-cab-go="card">Открыть пресс-карту</button></div>';
         box.innerHTML = '<p class="form__note is-error">' + esc(text) +
           ' <button class="btn btn--sm btn--ghost" type="button" data-card-retry>Повторить</button></p>';
         var retry = $("[data-card-retry]", box);
@@ -10772,7 +10906,12 @@
           var byRole = !!status.byRole;
           var need = Number(status.minPosts) || 5;
 
-          if (current && (current.status === "issued" || current.status === "pending")) {
+          if (current && current.status === "issued") {
+            section.hidden = true;
+            return;
+          }
+          section.hidden = false;
+          if (current && current.status === "pending") {
             body.innerHTML =
               '<div class="panel"><h3>' + (current.status === "issued" ? "Заявка одобрена" : "Заявка отправлена") + "</h3>" +
               (current.status === "issued"
@@ -10832,6 +10971,9 @@
             (rows || '<p class="form__note" style="margin:0">Материалов пока нет — заявка уйдёт по должности.</p>') +
             "</div>" +
             '<div class="pcard__section" style="margin-top:18px">' +
+            '<div class="field"><label for="card-motivation">Зачем вам пресс-карта</label>' +
+            '<textarea id="card-motivation" rows="5" maxlength="2000" data-card-motivation placeholder="Расскажите о работе и о том, как планируете использовать карту"></textarea>' +
+            '<p class="form__note">Не менее 30 символов. Редакция может пригласить вас на собеседование; сообщение появится в разделе «Редакция и задачи».</p></div>' +
             '<span class="kicker">Как получить карту</span>' +
             '<label class="check-line"><input type="radio" name="card-method" value="personal" checked data-card-method>' +
             "<span><b>Лично в Москве</b></span></label>" +
@@ -10855,6 +10997,7 @@
           var send = $("[data-card-send]", section);
           var note = $("[data-card-note]", section);
           var postFields = $("[data-card-post-fields]", section);
+          var motivationEl = $("[data-card-motivation]", section);
           var nameEl = $("[data-card-fullname]", section);
           var phoneEl = $("[data-card-phone]", section);
           var indexEl = $("[data-card-index]", section);
@@ -10874,7 +11017,9 @@
           send.addEventListener("click", function () {
             var method = methodNow();
             var fullName = (nameEl.value || "").trim();
+            var motivation = (motivationEl.value || "").trim();
             var phone = (phoneEl.value || "").trim();
+            if (motivation.length < 30) { note.textContent = "Расскажите о мотивации: не менее 30 символов."; return; }
             if (fullName.length < 5) { note.textContent = "Напишите фамилию и имя полностью."; return; }
             if (phone.replace(/[^0-9]/g, "").length < 10) { note.textContent = "Нужен телефон для связи."; return; }
             if (!agreeEl.checked) { note.textContent = "Нужно согласие на обработку данных."; return; }
@@ -10886,6 +11031,7 @@
             note.textContent = "Отправляем…";
             Store.cardApply({
               delivery: method,
+              motivation: motivation,
               fullName: fullName,
               phone: phone,
               index: method === "post" ? indexEl.value : "",
@@ -11140,7 +11286,14 @@
 
     var editId = param("id");
     var existing = editId ? Store.getPost(editId) : null;
-    if (editId && (!existing || existing.authorId !== user.id)) existing = null;
+    if (editId && (!existing || existing.authorId !== user.id)) {
+      host.innerHTML = '<section class="section wrap"><p>Материал не найден в этом браузере. <a href="/profile#posts">Вернуться к материалам</a></p></section>';
+      return;
+    }
+    if (existing && (existing.status === "published" || existing.status === "pending")) {
+      host.innerHTML = '<section class="section wrap"><p>Опубликованный материал или материал на проверке нельзя изменить здесь. <a href="/support">Свяжитесь с редакцией</a>.</p></section>';
+      return;
+    }
 
     var topics = SC.topics || [];
     var formats = (SC.formats || []).map(function (f) { return f.name; });
@@ -11166,13 +11319,18 @@
       '<div class="field"><label for="w-title">Заголовок</label>' +
       '<input id="w-title" name="title" type="text" maxlength="140" placeholder="О чём материал — одной фразой" value="' +
       esc(existing ? existing.title : "") + '" required></div>' +
+      '<div class="field"><label for="w-coauthors">Соавторы</label>' +
+      '<input id="w-coauthors" name="coauthors" type="text" maxlength="600" placeholder="Имена через запятую" value="' +
+      esc(existing && existing.coauthors ? existing.coauthors.join(", ") : "") + '">' +
+      '<p class="field__hint">До пяти имён. Укажите их с согласия соавторов; это подпись, а не приглашение в аккаунт.</p></div>' +
       '<div class="field"><label for="w-excerpt">Короткое описание (лид)</label>' +
       '<textarea id="w-excerpt" name="excerpt" maxlength="260" rows="3" placeholder="2–3 предложения, которые объясняют суть">' +
       esc(existing ? existing.excerpt : "") + "</textarea></div>" +
       '<div class="field"><label for="w-body">Текст материала</label>' +
       '<div class="md-toolbar" data-md-toolbar>' +
-      '<button type="button" class="md-btn" data-md="bold" title="Жирный — Ctrl+B"><b>Ж</b></button>' +
-      '<button type="button" class="md-btn" data-md="italic" title="Курсив — Ctrl+I"><i>К</i></button>' +
+      '<button type="button" class="md-btn" data-md="paragraph" title="Обычный текст">Обычный текст</button>' +
+      '<button type="button" class="md-btn" data-md="bold" title="Жирный — Ctrl+B" aria-label="Жирный"><b>Ж</b></button>' +
+      '<button type="button" class="md-btn" data-md="italic" title="Курсив — Ctrl+I" aria-label="Курсив"><i>К</i></button>' +
       '<button type="button" class="md-btn" data-md="quote" title="Цитата — строка с отступом">Цитата</button>' +
       '<button type="button" class="md-btn" data-md="h2" title="Подзаголовок">Подзаголовок</button>' +
       '<button type="button" class="md-btn" data-md="list" title="Список">Список</button>' +
@@ -11180,12 +11338,12 @@
       "</div>" +
       '<textarea id="w-body" name="body" rows="16" placeholder="Пишите обычным текстом. Кнопки выше добавляют жирный, курсив, цитату, подзаголовок.">' +
       esc(existing ? existing.body.join("\n\n") : "") + "</textarea>" +
-      '<p class="field__hint">Выделите слово и нажмите <code>Ж</code> или <code>К</code> — получатся жирный и курсив. Абзацы разделяются пустой строкой, цитата и подзаголовок добавляются кнопками.</p></div>' +
+      '<p class="field__hint" data-write-hint>Выделите текст, чтобы применить форматирование. Можно переключиться на исходный текст материала.</p></div>' +
       '<div class="write-cover field"><label>Обложка</label>' +
       '<div class="cover-picker">' +
       '<div class="cover-picker__preview" data-cover-preview>' +
       (existing && existing.image
-        ? '<img src="' + existing.image + '" alt="">'
+        ? '<img src="' + esc(existing.image) + '" alt="">'
         : '<span class="mono">нет изображения</span>') +
       "</div>" +
       '<div class="cover-picker__ui">' +
@@ -11213,7 +11371,9 @@
       '<label class="btn btn--sm btn--ghost" for="w-video">Загрузить видео</label>' +
       '<input id="w-video" type="file" accept="video/mp4,video/webm,video/quicktime" class="visually-hidden" data-video-file>' +
       "</div>" +
-      '<p class="field__hint">MP4, WebM или MOV, до 6 МБ. Видео живёт на нашей платформе.</p></div>' +
+      '<label for="w-video-url">Или ссылка на видео</label>' +
+      '<input id="w-video-url" type="url" data-video-url placeholder="https://…">' +
+      '<p class="field__hint">MP4, WebM или MOV до 6 МБ — либо ссылка на страницу видео. Загрузка заменяет ссылку, ссылка заменяет загруженный файл.</p></div>' +
       '<div class="write-media field"><label>Аудио</label>' +
       '<div class="media-slot" data-audio-slot></div>' +
       '<div class="media-actions">' +
@@ -11221,7 +11381,7 @@
       '<input id="w-audio" type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav" class="visually-hidden" data-audio-file>' +
       "</div>" +
       '<p class="field__hint">MP3, M4A, OGG или WAV, до 6 МБ — для подкастов и интервью.</p></div>' +
-      '<div class="write-side">' +
+      '</div><div class="write-side">' +
       '<div class="write-side__box">' +
       '<div class="field"><label for="w-topic">Тема</label><select id="w-topic" name="topic">' +
       topics.map(function (t) {
@@ -11236,7 +11396,8 @@
       regionOptions(existing ? existing.region : user.region) + "</select></div>" +
       "</div>" +
       '<div class="write-side__box">' +
-      '<div class="write-status" data-write-status></div>' +
+      '<label class="write-policy"><input type="checkbox" name="editorialPolicy"> Подтверждаю: я проверил факты и источники, стремлюсь к достоверности, соблюдаю уважительный тон и права авторов текста, фото и других материалов.</label>' +
+      '<div class="write-status" data-write-status role="status"></div>' +
       '<button class="btn btn--block" type="submit" data-action="draft">Сохранить черновик</button>' +
       '<button class="btn btn--accent btn--block" type="submit" data-action="submit">Отправить на проверку</button>' +
       '<p class="form__note">Материал проверит редакция — обычно в течение дня. ' +
@@ -11266,7 +11427,7 @@
       var value = bodyEl.value;
       var sel = value.slice(start, end) || hint;
       bodyEl.value = value.slice(0, start) + mark + sel + mark + value.slice(end);
-      bodyEl.focus();
+      focusBody();
       bodyEl.selectionStart = start + mark.length;
       bodyEl.selectionEnd = start + mark.length + sel.length;
     }
@@ -11281,11 +11442,25 @@
       var already = line.indexOf(prefix) === 0;
       var next = already ? line.slice(prefix.length) : prefix + (line || hint);
       bodyEl.value = value.slice(0, lineStart) + next + value.slice(lineEnd);
-      bodyEl.focus();
+      focusBody();
       bodyEl.selectionStart = bodyEl.selectionEnd = lineStart + next.length;
     }
 
-    if (toolbar) {
+    function sizeBody() {
+      if (!bodyEl) return;
+      bodyEl.style.height = "auto";
+      bodyEl.style.height = Math.max(360, bodyEl.scrollHeight) + "px";
+    }
+    function focusBody() {
+      try { bodyEl.focus({ preventScroll: true }); } catch (e) { bodyEl.focus(); }
+    }
+    var richEditor = window.SmenaRichEditor && window.SmenaRichEditor.mount(bodyEl, toolbar, statusEl);
+    if (!richEditor && toolbar) {
+      var plainButton = $('[data-md="paragraph"]', toolbar);
+      if (plainButton) plainButton.hidden = true;
+      var hint = $('[data-write-hint]', host);
+      if (hint) hint.textContent = "В этом браузере доступен исходный текст: кнопки добавляют символы форматирования.";
+      toolbar.addEventListener("mousedown", function (e) { if (e.target.closest("[data-md]")) e.preventDefault(); });
       toolbar.addEventListener("click", function (e) {
         var btn = e.target.closest("[data-md]");
         if (!btn) return;
@@ -11303,15 +11478,18 @@
           var text = value.slice(start, end) || "текст ссылки";
           var ins = "[" + text + "](https://)";
           bodyEl.value = value.slice(0, start) + ins + value.slice(end);
-          bodyEl.focus();
+          focusBody();
           var linkStart = start + text.length + 3;
           bodyEl.selectionStart = linkStart;
           bodyEl.selectionEnd = linkStart + 8;
         }
+        sizeBody();
       });
     }
 
-    if (bodyEl) {
+    if (bodyEl && !richEditor) {
+      sizeBody();
+      bodyEl.addEventListener("input", sizeBody);
       bodyEl.addEventListener("keydown", function (e) {
         if (!(e.ctrlKey || e.metaKey)) return;
         if (e.key === "b" || e.key === "B") {
@@ -11322,6 +11500,7 @@
           e.preventDefault();
           wrapSelection("*", "курсив");
         }
+        sizeBody();
       });
     }
 
@@ -11359,6 +11538,7 @@
     /* альбом, видео и аудио: всё грузим на платформу */
     var galleryGrid = $("[data-gallery-grid]", form);
     var videoSlot = $("[data-video-slot]", form);
+    var videoUrl = $("[data-video-url]", form);
     var audioSlot = $("[data-audio-slot]", form);
 
     function drawGallery() {
@@ -11387,19 +11567,20 @@
         return;
       }
       host.innerHTML =
-        (kind === "video"
-          ? '<video controls preload="metadata" src="' + esc(url) + '"></video>'
+        (kind === "video" ? articleVideo(url)
           : '<audio controls preload="metadata" src="' + esc(url) + '"></audio>') +
         '<button class="btn btn--sm btn--ghost" type="button" data-' + kind + '-remove>Убрать</button>';
       var rm = host.querySelector("[data-" + kind + "-remove]");
       if (rm) {
         rm.addEventListener("click", function () {
           media[kind] = "";
+          if (kind === "video" && videoUrl) videoUrl.value = "";
           drawSlot(kind, host);
         });
       }
     }
 
+    if (videoUrl && /^https?:\/\//i.test(media.video)) videoUrl.value = media.video;
     drawGallery();
     drawSlot("video", videoSlot);
     drawSlot("audio", audioSlot);
@@ -11441,6 +11622,7 @@
         setStatus("Загружаем файл…");
         Store.uploadMedia(file).then(function (url) {
           media[kind] = url;
+          if (kind === "video" && videoUrl) videoUrl.value = "";
           drawSlot(kind, slot);
           input.value = "";
           setStatus(kind === "video" ? "Видео готово" : "Аудио готово");
@@ -11452,6 +11634,13 @@
     }
 
     bindSingle("video", "[data-video-file]", videoSlot);
+    if (videoUrl) videoUrl.addEventListener("change", function () {
+      var value = videoUrl.value.trim();
+      if (value && !/^https?:\/\/[^\s"'<>]+$/i.test(value)) { setStatus("Ссылка на видео должна начинаться с http:// или https://.", true); return; }
+      if (value) media.video = value;
+      else if (/^https?:\/\//i.test(media.video)) media.video = "";
+      drawSlot("video", videoSlot);
+    });
     bindSingle("audio", "[data-audio-file]", audioSlot);
 
     $$("[data-action]", form).forEach(function (b) {
@@ -11460,11 +11649,17 @@
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
+      if (richEditor && !richEditor.sync()) return;
       var d = new FormData(form);
       var title = String(d.get("title") || "").trim();
       var excerpt = String(d.get("excerpt") || "").trim();
+      var coauthors = String(d.get("coauthors") || "").split(",").map(function (name) { return name.trim(); }).filter(Boolean);
+      if (coauthors.length > 5 || coauthors.some(function (name) { return name.length > 120; })) return setStatus("Укажите не более пяти имён соавторов, каждое — до 120 символов.", true);
       var body = String(d.get("body") || "").trim();
       var region = String(d.get("region") || "");
+      var videoLink = videoUrl ? videoUrl.value.trim() : "";
+      if (videoLink && !/^https?:\/\/[^\s"'<>]+$/i.test(videoLink)) return setStatus("Ссылка на видео должна начинаться с http:// или https://.", true);
+      if (videoLink) media.video = videoLink;
 
       var consentState = Store.consent();
       if (!consentState || consentState.status !== "approved") {
@@ -11475,6 +11670,7 @@
         );
       }
       if (action === "submit") {
+        if (!d.get("editorialPolicy")) return setStatus("Перед отправкой подтвердите соблюдение редакционной политики.", true);
         if (title.length < 8) return setStatus("Заголовок слишком короткий — минимум 8 символов.", true);
         if (excerpt.length < 20) return setStatus("Добавьте короткое описание: 20+ символов.", true);
         if (body.length < 200) return setStatus("Текст пока короткий: нужно хотя бы 200 символов.", true);
@@ -11488,6 +11684,7 @@
           title: title,
           excerpt: excerpt,
           body: body,
+          coauthors: coauthors,
           topic: d.get("topic"),
           format: d.get("format"),
           region: region,
